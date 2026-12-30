@@ -54,6 +54,22 @@ function renderAssistant() {
 }
 
 describe('assistant voice chat', () => {
+  it('explains that the personal-key schema migration is missing when the Edge Function reports it', async () => {
+    vi.clearAllMocks()
+    mocks.invoke.mockResolvedValue({
+      data: null,
+      error: {
+        message: 'Edge Function returned a non-2xx status code',
+        context: new Response(JSON.stringify({ code: 'schema_not_ready' }), { status: 503 }),
+      },
+    })
+
+    renderAssistant()
+
+    expect(await screen.findByText(/Falta aplicar la migración personal de IA 202612300005_personal_ai_keys\.sql/))
+      .toBeInTheDocument()
+  })
+
   it('saves a personal Gemini key through the Edge Function and clears the input', async () => {
     vi.clearAllMocks()
     const query = {

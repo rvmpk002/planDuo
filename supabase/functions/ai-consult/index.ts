@@ -191,7 +191,10 @@ Deno.serve(async (request) => {
         .select('user_id')
         .eq('user_id', userId)
         .maybeSingle()
-      if (error) throw new Error('Could not check personal AI credential')
+      if (error) {
+        console.error('Personal AI credentials table could not be queried.', error.code)
+        return jsonResponse(origin, { code: 'schema_not_ready' }, 503)
+      }
       return jsonResponse(origin, {
         consentVersion: AI_CONSENT_VERSION,
         enabled: settings.enabled,

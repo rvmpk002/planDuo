@@ -50,6 +50,30 @@ function errorText(error: unknown) {
   return 'No se pudo completar la solicitud.'
 }
 
+async function assistantErrorText(error: unknown) {
+  if (typeof error === 'object' && error !== null && 'context' in error && error.context instanceof Response) {
+    try {
+      const body: unknown = await error.context.clone().json()
+      if (typeof body === 'object' && body !== null && 'code' in body && typeof body.code === 'string') {
+        const messages: Record<string, string> = {
+          schema_not_ready: 'Falta aplicar la migración personal de IA 202612300005_personal_ai_keys.sql en Supabase.',
+          service_unavailable: 'La función falló en el servidor. Revisa los secretos de Edge Functions y los logs de ai-consult en Supabase.',
+          provider_disabled: 'Faltan GEMINI_MODEL o AI_CREDENTIALS_ENCRYPTION_KEY en los secretos de la Edge Function.',
+          personal_key_required: 'Agrega tu clave personal de Gemini para continuar.',
+          unauthorized: 'La sesión ya no es válida. Cierra sesión e inicia de nuevo.',
+          quota_exhausted: 'Ya alcanzaste tu cuota interna de IA para este periodo.',
+          invalid_api_key: 'La clave de Gemini no tiene un formato válido.',
+        }
+        if (messages[body.code]) return messages[body.code]
+        return `La función de IA respondió con el código ${body.code}.`
+      }
+    } catch {
+      return errorText(error)
+    }
+  }
+  return errorText(error)
+}
+
 export function AssistantPage() {
   const { user } = useAuth()
   const [configuration, setConfiguration] = useState<AiConfiguration | null>(null)
@@ -92,7 +116,7 @@ export function AssistantPage() {
         if (consentError) throw consentError
         if (active) setConsent(Boolean(savedConsent))
       } catch (configError) {
-        if (active) setMessage(`No se pudo consultar la configuración de IA: ${errorText(configError)}`)
+        if (active) setMessage(`No se pudo consultar la configuración de IA: ${await assistantErrorText(configError)}`)
       }
     }
     void loadConfiguration()
@@ -152,7 +176,7 @@ export function AssistantPage() {
       setConfiguration((current) => current ? { ...current, hasPersonalKey: true } : current)
       setMessage('Tu clave personal de Gemini quedó guardada cifrada en Supabase; no se devolverá a este navegador.')
     } catch (saveError) {
-      setError(`No se pudo guardar la clave: ${errorText(saveError)}`)
+      setError(`No se pudo guardar la clave: ${await assistantErrorText(saveError)}`)
     } finally {
       setKeyBusy(false)
     }
@@ -170,7 +194,7 @@ export function AssistantPage() {
       setMessages([])
       setMessage('Se eliminó tu clave personal y se revocó el consentimiento de IA.')
     } catch (removeError) {
-      setError(`No se pudo eliminar la clave: ${errorText(removeError)}`)
+      setError(`No se pudo eliminar la clave: ${await assistantErrorText(removeError)}`)
     } finally {
       setKeyBusy(false)
     }
@@ -267,7 +291,7 @@ export function AssistantPage() {
       setMessage('Respuesta generada por Google Gemini. Se leyó en voz alta.')
       speakAnswer(data.answer)
     } catch (requestError) {
-      setError(`No se pudo obtener respuesta: ${errorText(requestError)}`)
+      setError(`No se pudo obtener respuesta: ${await assistantErrorText(requestError)}`)
     } finally {
       setBusy(false)
     }
