@@ -67,6 +67,18 @@ type RawRecurrenceRule = {
 
 type RawFinancialPlanItem = FinancialPlanItem
 
+function financeLoadErrorMessage(error: unknown) {
+  if (error instanceof Error) return error.message
+  if (typeof error !== 'object' || error === null || !('message' in error) || typeof error.message !== 'string') {
+    return 'No se pudieron cargar los datos.'
+  }
+  const code = 'code' in error && typeof error.code === 'string' ? error.code : ''
+  if ((code === '42703' || code === 'PGRST204') && error.message.includes('monthly_fee_cents')) {
+    return 'La base de datos necesita la migración 202612300002_financial_planning.sql. Aplícala en Supabase y vuelve a intentar.'
+  }
+  return error.message
+}
+
 async function ensureCategory(householdId: string, input: NewTransaction) {
   if (!supabase) throw new Error('Supabase no está disponible.')
   const { data: existing, error: lookupError } = await supabase
@@ -277,7 +289,7 @@ export function useFinanceStore(userId: string | null) {
         })),
       })
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'No se pudieron cargar los datos.')
+      setError(financeLoadErrorMessage(loadError))
     } finally {
       setLoading(false)
     }

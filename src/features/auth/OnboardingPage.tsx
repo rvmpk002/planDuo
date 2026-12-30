@@ -35,7 +35,6 @@ export function OnboardingPage() {
         locale: 'es-MX',
         currency: values.currency,
         timezone: values.timezone,
-        onboarding_completed: true,
       }).eq('id', user.id).select('current_household_id').single()
       if (profileError) throw profileError
       if (!profile.current_household_id) throw new Error('No encontramos tu hogar. Cierra sesión y vuelve a entrar.')
@@ -73,9 +72,16 @@ export function OnboardingPage() {
         })
         if (accountInsertError) throw accountInsertError
       }
+      const { error: completionError } = await supabase.from('profiles')
+        .update({ onboarding_completed: true })
+        .eq('id', user.id)
+      if (completionError) throw completionError
       navigate('/app')
     } catch (submitError) {
-      setMessage(submitError instanceof Error ? submitError.message : 'No se pudo guardar la configuración.')
+      if (submitError instanceof Error) setMessage(submitError.message)
+      else if (typeof submitError === 'object' && submitError !== null &&
+        'message' in submitError && typeof submitError.message === 'string') setMessage(submitError.message)
+      else setMessage('No se pudo guardar la configuración.')
     }
   }
 
