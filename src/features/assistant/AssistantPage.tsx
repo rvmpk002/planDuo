@@ -468,35 +468,59 @@ function AssistantPageContent({ user }: { user: AuthUser }) {
           <div className="mt-4 rounded-xl bg-sand-50 p-4">
             <h2 className="font-semibold">Tu clave personal de Gemini</h2>
             <p className="mt-1 text-sm text-slate-700">
-              El inicio de sesión con Google no crea una clave de Gemini. Crea una en Google AI Studio y guárdala aquí.
-              Se cifra en el servidor y no vuelve a mostrarse. PlanDuo nunca usa la clave de otra persona.
+              {configuration.hasPersonalKey
+                ? 'Tu clave está guardada de forma cifrada en el servidor y no vuelve a mostrarse. PlanDuo nunca usa la clave de otra persona.'
+                : 'El inicio de sesión con Google no crea una clave de Gemini. Crea una en Google AI Studio y guárdala aquí.'}
             </p>
-            {configuration.hasPersonalKey && (
-              <p className="mt-3 text-sm font-semibold text-petrol-800">Ya tienes una clave guardada.</p>
-            )}
-            <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(event) => void savePersonalApiKey(event)}>
-              <label className="field min-w-64 flex-1">
-                {configuration.hasPersonalKey ? 'Reemplazar clave (opcional)' : 'Pega tu clave personal'}
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={personalApiKey}
-                  onChange={(event) => setPersonalApiKey(event.currentTarget.value)}
-                  maxLength={512}
-                  placeholder="Clave de Google AI Studio"
-                  disabled={keyBusy}
-                  required={!configuration.hasPersonalKey}
-                />
-              </label>
-              <button className="button-secondary" type="submit" disabled={keyBusy || !personalApiKey.trim()}>
-                {keyBusy ? 'Guardando…' : configuration.hasPersonalKey ? 'Guardar nueva clave' : 'Guardar mi clave'}
-              </button>
-              {configuration.hasPersonalKey && (
-                <button className="button-secondary" type="button" disabled={keyBusy} onClick={() => void removePersonalApiKey()}>
-                  Eliminar mi clave
+            {configuration.hasPersonalKey ? (
+              <>
+                <p className="mt-3 text-sm font-semibold text-petrol-800" role="status">
+                  Clave personal de Gemini activada para esta cuenta.
+                </p>
+                <details className="mt-3">
+                  <summary className="cursor-pointer text-sm font-semibold">Administrar clave</summary>
+                  <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(event) => void savePersonalApiKey(event)}>
+                    <label className="field min-w-64 flex-1">
+                      Nueva clave personal (opcional)
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={personalApiKey}
+                        onChange={(event) => setPersonalApiKey(event.currentTarget.value)}
+                        maxLength={512}
+                        placeholder="Clave de Google AI Studio"
+                        disabled={keyBusy}
+                      />
+                    </label>
+                    <button className="button-secondary" type="submit" disabled={keyBusy || !personalApiKey.trim()}>
+                      {keyBusy ? 'Guardando…' : 'Reemplazar clave'}
+                    </button>
+                    <button className="button-secondary" type="button" disabled={keyBusy} onClick={() => void removePersonalApiKey()}>
+                      Eliminar mi clave
+                    </button>
+                  </form>
+                </details>
+              </>
+            ) : (
+              <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(event) => void savePersonalApiKey(event)}>
+                <label className="field min-w-64 flex-1">
+                  Pega tu clave personal
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={personalApiKey}
+                    onChange={(event) => setPersonalApiKey(event.currentTarget.value)}
+                    maxLength={512}
+                    placeholder="Clave de Google AI Studio"
+                    disabled={keyBusy}
+                    required
+                  />
+                </label>
+                <button className="button-secondary" type="submit" disabled={keyBusy || !personalApiKey.trim()}>
+                  {keyBusy ? 'Guardando…' : 'Guardar mi clave'}
                 </button>
-              )}
-            </form>
+              </form>
+            )}
             <p className="mt-2 text-xs text-slate-600">
               Cada cuenta tiene su propia cuota interna y su propia clave de Google. No compartas la clave con nadie ni la pongas en el chat.
             </p>

@@ -99,12 +99,15 @@ describe('assistant voice chat', () => {
     fireEvent.change(apiKeyInput, { target: { value: 'fake-personal-key-for-test' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar mi clave' }))
 
-    await screen.findByText('Ya tienes una clave guardada.')
+    await screen.findByText('Clave personal de Gemini activada para esta cuenta.')
     expect(mocks.invoke).toHaveBeenCalledWith('ai-consult', {
       method: 'PUT',
       body: { apiKey: 'fake-personal-key-for-test' },
     })
-    expect(screen.getByLabelText('Reemplazar clave (opcional)')).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Reemplazar clave' })).not.toBeVisible()
+    expect(screen.getByRole('button', { name: 'Eliminar mi clave' })).not.toBeVisible()
+    fireEvent.click(screen.getByText('Administrar clave'))
+    expect(screen.getByLabelText('Nueva clave personal (opcional)')).toHaveValue('')
   })
 
   it('sends an explicitly consented question, renders the answer, and speaks it', async () => {
