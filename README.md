@@ -58,7 +58,7 @@ Instala el navegador de E2E una vez con `npx playwright install chromium`. La su
 
 ## Datos y conexión
 
-Los movimientos, recurrencias, metas y deudas se consultan y guardan en Supabase. Se mantienen en memoria mientras se renderiza la aplicación, no en almacenamiento local ni en caché del navegador. La sesión de autenticación la administra Supabase JS en el navegador. La aplicación retira el service worker y elimina las claves de datos de demo de versiones anteriores.
+Los movimientos, recurrencias, metas y deudas se consultan y guardan en Supabase. Se mantienen en memoria mientras se renderiza la aplicación, no en almacenamiento local ni en caché del navegador. La sesión de Supabase también se mantiene solo en memoria; al recargar la página, hay que iniciar sesión de nuevo. La aplicación retira el service worker y elimina claves de datos de demo y sesiones persistidas por versiones anteriores.
 
 ## Esquema principal
 

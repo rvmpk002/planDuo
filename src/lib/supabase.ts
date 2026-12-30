@@ -10,6 +10,6 @@ export const isSupabaseConfigured = Boolean(url && publishableKey)
 
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(url!, publishableKey!, {
-      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+      auth: { persistSession: false, autoRefreshToken: true, detectSessionInUrl: true },
     })
   : null

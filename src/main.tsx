@@ -12,6 +12,10 @@ const queryClient = new QueryClient({
 
 localStorage.removeItem('planduo.demo.transactions.v1')
 sessionStorage.removeItem('planduo.demo.enabled')
+const supabaseProjectRef = import.meta.env.VITE_SUPABASE_URL?.match(
+  /^https:\/\/([a-z0-9]+)\.supabase\.co\/?$/i,
+)?.[1]
+if (supabaseProjectRef) localStorage.removeItem(`sb-${supabaseProjectRef}-auth-token`)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
