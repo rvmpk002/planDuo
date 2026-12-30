@@ -66,7 +66,7 @@ Los movimientos, recurrencias, metas y deudas se consultan y guardan en Supabase
 
 ## Asistente con voz
 
-El asistente permite escribir o dictar preguntas, muestra la respuesta en un chat y la lee en voz alta. El dictado depende del reconocimiento de voz del navegador/dispositivo; el proveedor recibe la transcripción, no el audio directamente. El historial solo vive en memoria mientras la pantalla está abierta; no se guarda en el navegador ni en Supabase.
+El asistente permite escribir o dictar preguntas, muestra la respuesta en un chat y la lee en voz alta. El dictado depende del reconocimiento de voz del navegador/dispositivo; el proveedor recibe la transcripción, no el audio directamente. Por defecto, el historial solo vive en memoria y no se guarda. Si la persona activa por separado “Guardar mis preguntas y respuestas”, se conserva en `ai_chat_messages` en Supabase, aislado por usuario mediante RLS; se puede desactivar el guardado sin borrar lo anterior, o borrar explícitamente todo el historial.
 
 El administrador debe elegir un modelo vigente en Google AI Studio, generar una clave maestra aleatoria de 32 bytes para cifrar las claves personales y después aplicar las migraciones y desplegar la función:
 
@@ -74,6 +74,8 @@ El administrador debe elegir un modelo vigente en Google AI Studio, generar una 
 npx supabase db push
 npx supabase functions deploy ai-consult
 ```
+
+La migración `202612300006_ai_chat_history.sql` crea la tabla de historial con permisos de lectura y borrado propios para cada usuario. Aplícala antes de activar la persistencia del historial en la interfaz.
 
 Genera la clave maestra una sola vez (por ejemplo, con `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`) y registra `GEMINI_MODEL` y `AI_CREDENTIALS_ENCRYPTION_KEY` en los secretos de Edge Functions de Supabase. Respalda la clave maestra de forma segura: si se pierde o se cambia, las claves guardadas deberán volver a cargarse. Nunca guardes estos valores en `.env.local`, en Git ni con prefijo `VITE_`.
 

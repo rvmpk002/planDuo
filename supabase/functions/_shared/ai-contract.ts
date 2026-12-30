@@ -1,4 +1,5 @@
 export const AI_CONSENT_VERSION = 'ai-chat-v2'
+export const AI_HISTORY_CONSENT_VERSION = 'ai-history-v1'
 
 export const AI_TOPICS = {
   budget_basics: {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { AI_CONSENT_VERSION, AI_TOPICS, isAiTopic, localAiExplanation, type AiExplanation, type AiTopic } from '../../../supabase/functions/_shared/ai-contract'
+import { AI_CONSENT_VERSION, AI_HISTORY_CONSENT_VERSION, AI_TOPICS, isAiTopic, localAiExplanation, type AiExplanation, type AiTopic } from '../../../supabase/functions/_shared/ai-contract'
 import { useAuth } from '../auth/auth-context'
 import { supabase } from '../../lib/supabase'
 
@@ -13,6 +13,7 @@ type AiConfiguration = {
 type AiResponse = {
   answer: string
   provider: 'gemini'
+  historySaved: boolean
 }
 
 type ChatMessage = {
@@ -74,13 +75,21 @@ async function assistantErrorText(error: unknown) {
   return errorText(error)
 }
 
+type AuthUser = ReturnType<typeof useAuth>['user']
+
 export function AssistantPage() {
   const { user } = useAuth()
+  return <AssistantPageContent key={user?.id ?? 'anonymous'} user={user} />
+}
+
+function AssistantPageContent({ user }: { user: AuthUser }) {
   const [configuration, setConfiguration] = useState<AiConfiguration | null>(null)
   const [topic, setTopic] = useState<AiTopic>('budget_basics')
   const [personalApiKey, setPersonalApiKey] = useState('')
   const [consent, setConsent] = useState(false)
+  const [historyConsent, setHistoryConsent] = useState(false)
   const [consentBusy, setConsentBusy] = useState(false)
+  const [historyBusy, setHistoryBusy] = useState(false)
   const [keyBusy, setKeyBusy] = useState(false)
   const [busy, setBusy] = useState(false)
   const [listening, setListening] = useState(false)
@@ -115,6 +124,34 @@ export function AssistantPage() {
           .maybeSingle()
         if (consentError) throw consentError
         if (active) setConsent(Boolean(savedConsent))
+
+        const { data: savedHistoryConsent, error: historyConsentError } = await supabase.from('ai_consents')
+          .select('granted_at, revoked_at')
+          .eq('user_id', user.id)
+          .eq('provider', data.provider)
+          .eq('consent_version', AI_HISTORY_CONSENT_VERSION)
+          .not('granted_at', 'is', null)
+          .is('revoked_at', null)
+          .maybeSingle()
+        if (historyConsentError) throw historyConsentError
+        if (active) setHistoryConsent(Boolean(savedHistoryConsent))
+        if (active && savedHistoryConsent) {
+          try {
+            const { data: history, error: historyError } = await supabase.from('ai_chat_messages')
+              .select('id, role, content')
+              .eq('user_id', user.id)
+              .order('created_at', { ascending: true })
+              .order('id', { ascending: true })
+            if (historyError) throw historyError
+            if (active) setMessages((history ?? []).map((item) => ({
+              id: item.id,
+              role: item.role as ChatMessage['role'],
+              text: item.content,
+            })))
+          } catch (historyError) {
+            if (active) setError(`No se pudo cargar el historial guardado: ${errorText(historyError)}`)
+          }
+        }
       } catch (configError) {
         if (active) setMessage(`No se pudo consultar la configuración de IA: ${await assistantErrorText(configError)}`)
       }
@@ -161,6 +198,73 @@ export function AssistantPage() {
     }
   }
 
+  async function updateHistoryConsent(nextConsent: boolean) {
+    if (!supabase || !user) return
+    setHistoryBusy(true)
+    setError('')
+    try {
+      const consentRecord = {
+        user_id: user.id,
+        provider: 'gemini',
+        consent_version: AI_HISTORY_CONSENT_VERSION,
+      }
+      const result = nextConsent
+        ? await supabase.from('ai_consents').upsert({
+            ...consentRecord,
+            granted_at: new Date().toISOString(),
+            revoked_at: null,
+          }, { onConflict: 'user_id,provider,consent_version' })
+        : await supabase.from('ai_consents').update({ revoked_at: new Date().toISOString() })
+            .eq('user_id', user.id)
+            .eq('provider', 'gemini')
+            .eq('consent_version', AI_HISTORY_CONSENT_VERSION)
+      if (result.error) throw result.error
+      setHistoryConsent(nextConsent)
+      if (nextConsent) {
+        const { data: history, error: historyError } = await supabase.from('ai_chat_messages')
+          .select('id, role, content')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+        if (historyError) throw historyError
+        const savedMessages = (history ?? []).map((item) => ({
+          id: item.id,
+          role: item.role as ChatMessage['role'],
+          text: item.content,
+        }))
+        setMessages((current) => {
+          const savedIds = new Set(savedMessages.map((item) => item.id))
+          return [...savedMessages, ...current.filter((item) => !savedIds.has(item.id))]
+        })
+        setMessage('El historial está activado. Las conversaciones nuevas se guardarán en Supabase; los mensajes anteriores de esta sesión no se incluyen.')
+      } else {
+        setMessage('El historial se desactivó. Lo ya guardado se conserva hasta que elijas borrarlo.')
+      }
+    } catch (historyConsentError) {
+      setError(errorText(historyConsentError))
+    } finally {
+      setHistoryBusy(false)
+    }
+  }
+
+  async function clearChatHistory() {
+    if (!supabase || !user) return
+    setHistoryBusy(true)
+    setError('')
+    try {
+      const { error: deleteError } = await supabase.from('ai_chat_messages')
+        .delete()
+        .eq('user_id', user.id)
+      if (deleteError) throw deleteError
+      setMessages([])
+      setMessage('Se borró tu historial guardado de Supabase.')
+    } catch (historyError) {
+      setError(errorText(historyError))
+    } finally {
+      setHistoryBusy(false)
+    }
+  }
+
   async function savePersonalApiKey(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!supabase || !personalApiKey.trim()) return
@@ -191,7 +295,6 @@ export function AssistantPage() {
       if (removeError) throw removeError
       setConfiguration((current) => current ? { ...current, hasPersonalKey: false } : current)
       setConsent(false)
-      setMessages([])
       setMessage('Se eliminó tu clave personal y se revocó el consentimiento de IA.')
     } catch (removeError) {
       setError(`No se pudo eliminar la clave: ${await assistantErrorText(removeError)}`)
@@ -227,7 +330,14 @@ export function AssistantPage() {
         }
       }
       recognition.onerror = (event) => {
-        setError(`No se pudo reconocer la voz (${event.error}). Puedes intentar de nuevo o escribir tu pregunta.`)
+        const voiceErrors: Record<string, string> = {
+          network: 'El servicio de voz del navegador no pudo conectarse. Prueba Chrome o Edge, revisa tu conexión y los permisos del micrófono, o escribe tu pregunta.',
+          'not-allowed': 'Permite el acceso al micrófono para este sitio en la configuración del navegador.',
+          'service-not-allowed': 'El navegador bloqueó su servicio de reconocimiento de voz. Prueba Chrome o Edge, o escribe tu pregunta.',
+          'audio-capture': 'No se encontró un micrófono disponible. Conecta uno o escribe tu pregunta.',
+          'no-speech': 'No se detectó voz. Intenta hablar de nuevo o escribe tu pregunta.',
+        }
+        setError(voiceErrors[event.error] ?? `No se pudo reconocer la voz (${event.error}). Puedes intentar de nuevo o escribir tu pregunta.`)
       }
       recognition.onend = () => {
         recognitionRef.current = null
@@ -245,13 +355,14 @@ export function AssistantPage() {
 
   function speakAnswer(text: string) {
     if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
-      setMessage('La respuesta está en el chat. La lectura en voz alta no está disponible en este dispositivo.')
-      return
+      setError('La respuesta está en el chat. La lectura en voz alta no está disponible en este dispositivo.')
+      return false
     }
     window.speechSynthesis.cancel()
     const utterance = new SpeechSynthesisUtterance(text)
     utterance.lang = 'es-MX'
     window.speechSynthesis.speak(utterance)
+    return true
   }
 
   async function submitQuestion(event: FormEvent<HTMLFormElement>) {
@@ -288,8 +399,13 @@ export function AssistantPage() {
         role: 'assistant',
         text: data.answer,
       }])
-      setMessage('Respuesta generada por Google Gemini. Se leyó en voz alta.')
-      speakAnswer(data.answer)
+      const voiceStarted = speakAnswer(data.answer)
+      const responseNotice = data.historySaved
+        ? 'Respuesta de Gemini. La conversación quedó guardada en Supabase.'
+        : historyConsent
+          ? 'Respuesta de Gemini, pero no se pudo guardar el historial.'
+          : 'Respuesta de Gemini. El historial no se guardó.'
+      setMessage(voiceStarted ? `${responseNotice} Se leyó en voz alta.` : responseNotice)
     } catch (requestError) {
       setError(`No se pudo obtener respuesta: ${await assistantErrorText(requestError)}`)
     } finally {
@@ -303,7 +419,7 @@ export function AssistantPage() {
     setMessage('Guía local: no se envió ninguna pregunta a un proveedor externo.')
   }
 
-  const canChat = Boolean(configuration?.enabled && configuration.hasPersonalKey && consent && supabase)
+  const canChat = Boolean(configuration?.enabled && configuration.hasPersonalKey && consent && supabase && !historyBusy)
 
   return (
     <div>
@@ -387,6 +503,34 @@ export function AssistantPage() {
           </div>
         )}
 
+        {configuration && (
+          <div className="mt-4 rounded-xl bg-sand-50 p-4">
+            <label className="flex items-start gap-3 text-sm">
+              <input
+                className="mt-1"
+                type="checkbox"
+                checked={historyConsent}
+                disabled={historyBusy || busy}
+                onChange={(event) => void updateHistoryConsent(event.currentTarget.checked)}
+              />
+              <span>
+                Guardar mis nuevas preguntas y respuestas en Supabase para verlas cuando vuelva. Desde PlanDuo, cada cuenta solo puede consultar su propio historial.
+                Puedo desactivar el guardado o borrar todo el historial cuando quiera.
+              </span>
+            </label>
+            {historyConsent && messages.length > 0 && (
+              <button
+                className="button-secondary mt-3"
+                type="button"
+                disabled={historyBusy || busy}
+                onClick={() => void clearChatHistory()}
+              >
+                {historyBusy ? 'Procesando…' : 'Borrar historial guardado'}
+              </button>
+            )}
+          </div>
+        )}
+
         <form className="mt-5 space-y-3" onSubmit={(event) => void submitQuestion(event)}>
           <label className="field">
             Tu pregunta
@@ -413,7 +557,9 @@ export function AssistantPage() {
             </button>
           </div>
           <p className="text-xs text-slate-600">
-            El historial vive solo en la memoria de esta pantalla y se pierde al salir. No se guarda en el navegador ni en Supabase.
+            {historyConsent
+              ? 'El historial se guarda en Supabase solo porque activaste el consentimiento.'
+              : 'El historial permanece solo en memoria y se pierde al salir; no se guarda en el navegador ni en Supabase.'}
           </p>
         </form>
 

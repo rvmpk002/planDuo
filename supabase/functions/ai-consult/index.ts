@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
-import { AI_CONSENT_VERSION } from '../_shared/ai-contract.ts'
+import { AI_CONSENT_VERSION, AI_HISTORY_CONSENT_VERSION } from '../_shared/ai-contract.ts'
 import { decryptAiCredential, encryptAiCredential, importCredentialEncryptionKey } from '../_shared/credential-crypto.ts'
 import { AiProviderError, generateWithGemini } from '../_shared/ai-providers.ts'
 
@@ -131,6 +131,20 @@ async function hasConsent(client: SupabaseClient, userId: string) {
   return Boolean(data)
 }
 
+async function hasHistoryConsent(client: SupabaseClient, userId: string) {
+  const { data, error } = await client
+    .from('ai_consents')
+    .select('granted_at, revoked_at')
+    .eq('user_id', userId)
+    .eq('provider', AI_PROVIDER)
+    .eq('consent_version', AI_HISTORY_CONSENT_VERSION)
+    .not('granted_at', 'is', null)
+    .is('revoked_at', null)
+    .maybeSingle()
+  if (error) throw new Error('Could not verify AI history consent')
+  return Boolean(data)
+}
+
 async function reserveRequest(
   admin: SupabaseClient,
   userId: string,
@@ -258,6 +272,7 @@ Deno.serve(async (request) => {
     const householdId = await activeHousehold(auth.client, userId)
     if (!householdId) return jsonResponse(origin, { code: 'active_household_required' }, 403)
     if (!await hasConsent(auth.client, userId)) return jsonResponse(origin, { code: 'consent_required' }, 403)
+    const saveHistory = await hasHistoryConsent(auth.client, userId)
 
     const usageId = await reserveRequest(admin, userId, householdId, settings.model)
     if (!usageId) return jsonResponse(origin, { code: 'quota_exhausted' }, 429)
@@ -272,7 +287,16 @@ Deno.serve(async (request) => {
         maxOutputTokens,
       })
       await updateUsage(admin, usageId, userId, 'success', result.tokensIn, result.tokensOut)
-      return jsonResponse(origin, { answer: result.answer, provider: AI_PROVIDER })
+      let historySaved = false
+      if (saveHistory) {
+        const { error: historyError } = await admin.from('ai_chat_messages').insert([
+          { user_id: userId, role: 'user', content: question },
+          { user_id: userId, role: 'assistant', content: result.answer },
+        ])
+        if (historyError) console.error('AI chat history could not be saved.', historyError.code)
+        else historySaved = true
+      }
+      return jsonResponse(origin, { answer: result.answer, provider: AI_PROVIDER, historySaved })
     } catch (error) {
       try {
         await updateUsage(

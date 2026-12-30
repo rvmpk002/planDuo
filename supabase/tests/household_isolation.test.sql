@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 
-select plan(34);
+select plan(39);
 
 insert into auth.users (id, email, email_confirmed_at)
 values
@@ -18,6 +18,10 @@ insert into public.ai_consents (user_id, provider, consent_version, granted_at)
 values
   ('11111111-1111-4111-8111-111111111111', 'gemini', 'ai-chat-v2', now()),
   ('22222222-2222-4222-8222-222222222222', 'gemini', 'ai-chat-v2', now());
+insert into public.ai_chat_messages (user_id, role, content)
+values
+  ('11111111-1111-4111-8111-111111111111', 'user', 'Pregunta privada de A'),
+  ('22222222-2222-4222-8222-222222222222', 'user', 'Pregunta privada de B');
 
 select set_config(
   'test.household_a',
@@ -123,6 +127,39 @@ select throws_ok(
   '42501',
   'permission denied for table user_ai_credentials',
   'Los usuarios autenticados no pueden leer claves Gemini cifradas'
+);
+select is(
+  (select count(*)::integer from public.ai_chat_messages),
+  1,
+  'B solo puede leer su propio historial de IA'
+);
+select is(
+  (select count(*)::integer from public.ai_chat_messages
+   where user_id = '11111111-1111-4111-8111-111111111111'),
+  0,
+  'B no puede leer el historial de A'
+);
+select throws_ok(
+  $$insert into public.ai_chat_messages (user_id, role, content)
+    values ('22222222-2222-4222-8222-222222222222', 'user', 'Inserción no permitida')$$,
+  '42501',
+  'permission denied for table ai_chat_messages',
+  'Los usuarios no pueden insertar directamente mensajes de IA'
+);
+delete from public.ai_chat_messages
+where user_id = '11111111-1111-4111-8111-111111111111';
+select is(
+  (select count(*)::integer from public.ai_chat_messages
+   where user_id = '11111111-1111-4111-8111-111111111111'),
+  1,
+  'B no puede borrar el historial de A'
+);
+delete from public.ai_chat_messages
+where user_id = '22222222-2222-4222-8222-222222222222';
+select is(
+  (select count(*)::integer from public.ai_chat_messages),
+  0,
+  'B puede borrar su propio historial de IA'
 );
 set local role service_role;
 select ok(

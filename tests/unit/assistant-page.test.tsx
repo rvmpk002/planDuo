@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '../../src/features/auth/auth-context'
 import { AssistantPage } from '../../src/features/assistant/AssistantPage'
 import type { User } from '@supabase/supabase-js'
-import { AI_CONSENT_VERSION } from '../../supabase/functions/_shared/ai-contract'
+import { AI_CONSENT_VERSION, AI_HISTORY_CONSENT_VERSION } from '../../supabase/functions/_shared/ai-contract'
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -130,7 +130,7 @@ describe('assistant voice chat', () => {
         })
       }
       return Promise.resolve({
-        data: { answer: 'Empieza anotando ingresos y compromisos.', provider: 'gemini' },
+        data: { answer: 'Empieza anotando ingresos y compromisos.', provider: 'gemini', historySaved: false },
         error: null,
       })
     })
@@ -140,7 +140,8 @@ describe('assistant voice chat', () => {
     vi.stubGlobal('SpeechSynthesisUtterance', MockUtterance)
 
     renderAssistant()
-    fireEvent.click(await screen.findByRole('checkbox'))
+    await screen.findAllByRole('checkbox')
+    fireEvent.click(screen.getByLabelText(/Acepto que la transcripción/))
     await waitFor(() => expect(query.upsert).toHaveBeenCalled())
     fireEvent.change(screen.getByLabelText('Tu pregunta'), {
       target: { value: '¿Cómo organizo mis gastos?' },
@@ -151,7 +152,108 @@ describe('assistant voice chat', () => {
     expect(mocks.invoke).toHaveBeenCalledWith('ai-consult', {
       body: { question: '¿Cómo organizo mis gastos?' },
     })
+    expect(mocks.from).not.toHaveBeenCalledWith('ai_chat_messages')
     expect(synthesis.speak).toHaveBeenCalled()
 
+  })
+
+  it('restores saved messages when the account history consent is active', async () => {
+    vi.clearAllMocks()
+    const consentQuery = {
+      select: vi.fn(),
+      eq: vi.fn(),
+      not: vi.fn(),
+      is: vi.fn(),
+      maybeSingle: vi.fn()
+        .mockResolvedValueOnce({ data: null, error: null })
+        .mockResolvedValueOnce({ data: { granted_at: '2026-01-01', revoked_at: null }, error: null }),
+    }
+    consentQuery.select.mockReturnValue(consentQuery)
+    consentQuery.eq.mockReturnValue(consentQuery)
+    consentQuery.not.mockReturnValue(consentQuery)
+    consentQuery.is.mockReturnValue(consentQuery)
+    const historyQuery = {
+      select: vi.fn(),
+      eq: vi.fn(),
+      order: vi.fn(),
+      then: (resolve: (value: { data: { id: string; role: string; content: string }[]; error: null }) => unknown) =>
+        Promise.resolve({
+          data: [{ id: 'saved-message-1', role: 'assistant', content: 'Tu historial se restauró.' }],
+          error: null,
+        }).then(resolve),
+    }
+    historyQuery.select.mockReturnValue(historyQuery)
+    historyQuery.eq.mockReturnValue(historyQuery)
+    historyQuery.order.mockReturnValue(historyQuery)
+    mocks.from.mockImplementation((table: string) => table === 'ai_chat_messages' ? historyQuery : consentQuery)
+    mocks.invoke.mockResolvedValue({
+      data: { enabled: true, provider: 'gemini', consentVersion: AI_CONSENT_VERSION, hasPersonalKey: true },
+      error: null,
+    })
+
+    renderAssistant()
+
+    expect(await screen.findByText('Tu historial se restauró.')).toBeInTheDocument()
+    expect(screen.getByLabelText(/Guardar mis nuevas preguntas/)).toBeChecked()
+  })
+
+  it('stores history only after separate consent and allows deleting it', async () => {
+    vi.clearAllMocks()
+    const consentQuery = {
+      select: vi.fn(),
+      eq: vi.fn(),
+      not: vi.fn(),
+      is: vi.fn(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+      upsert: vi.fn().mockResolvedValue({ error: null }),
+    }
+    consentQuery.select.mockReturnValue(consentQuery)
+    consentQuery.eq.mockReturnValue(consentQuery)
+    consentQuery.not.mockReturnValue(consentQuery)
+    consentQuery.is.mockReturnValue(consentQuery)
+    const historyQuery = {
+      select: vi.fn(),
+      delete: vi.fn(),
+      eq: vi.fn(),
+      order: vi.fn(),
+      then: (resolve: (value: { data: never[]; error: null }) => unknown) =>
+        Promise.resolve({ data: [], error: null }).then(resolve),
+    }
+    historyQuery.select.mockReturnValue(historyQuery)
+    historyQuery.delete.mockReturnValue(historyQuery)
+    historyQuery.eq.mockReturnValue(historyQuery)
+    historyQuery.order.mockReturnValue(historyQuery)
+    mocks.from.mockImplementation((table: string) => table === 'ai_chat_messages' ? historyQuery : consentQuery)
+    mocks.invoke.mockImplementation((_name: string, options?: { method?: string }) => {
+      if (options?.method === 'GET') {
+        return Promise.resolve({
+          data: { enabled: true, provider: 'gemini', consentVersion: AI_CONSENT_VERSION, hasPersonalKey: true },
+          error: null,
+        })
+      }
+      return Promise.resolve({
+        data: { answer: 'Anota tus gastos primero.', provider: 'gemini', historySaved: true },
+        error: null,
+      })
+    })
+
+    renderAssistant()
+    await screen.findAllByRole('checkbox')
+    fireEvent.click(screen.getByLabelText(/Acepto que la transcripción/))
+    await waitFor(() => expect(consentQuery.upsert).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByLabelText(/Guardar mis nuevas preguntas y respuestas/))
+    await waitFor(() => expect(consentQuery.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ consent_version: AI_HISTORY_CONSENT_VERSION }),
+      { onConflict: 'user_id,provider,consent_version' },
+    ))
+
+    fireEvent.change(screen.getByLabelText('Tu pregunta'), { target: { value: '¿Cómo hago un presupuesto?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar pregunta' }))
+    expect(await screen.findByText(/La conversación quedó guardada en Supabase/)).toBeInTheDocument()
+    expect(historyQuery.select).toHaveBeenCalledWith('id, role, content')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Borrar historial guardado' }))
+    await waitFor(() => expect(historyQuery.delete).toHaveBeenCalled())
+    expect(await screen.findByText('Se borró tu historial guardado de Supabase.')).toBeInTheDocument()
   })
 })
