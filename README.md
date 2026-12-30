@@ -43,6 +43,10 @@ Las migraciones no requieren servicio externo para inspeccionarse. La primera mi
 
 Con Docker Desktop activo, `npx supabase start` levanta la pila local y `npx supabase status` entrega URL y clave pública. Configúralas en `.env.local` y reinicia Vite para conectar la interfaz; no copies ninguna clave secreta al frontend.
 
+## Publicación en Vercel
+
+`vercel.json` reescribe las rutas de la SPA a `index.html`. Esto permite abrir directamente rutas como `/auth`, `/onboarding` y `/app`, incluidas las redirecciones de confirmación de correo de Supabase.
+
 ## Scripts
 
 ```powers
