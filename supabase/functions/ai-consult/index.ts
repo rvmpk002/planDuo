@@ -178,7 +178,10 @@ async function updateUsage(
     .update({ status, tokens_in: tokensIn, tokens_out: tokensOut })
     .eq('id', usageId)
     .eq('user_id', userId)
-  if (error) throw new Error('Could not update AI usage')
+  if (error) {
+    console.error('AI usage update failed.', error.code)
+    throw new Error('Could not update AI usage')
+  }
 }
 
 function safeErrorStatus(error: AiProviderError) {

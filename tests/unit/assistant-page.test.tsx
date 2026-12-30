@@ -70,7 +70,7 @@ describe('assistant voice chat', () => {
       .toBeInTheDocument()
   })
 
-  it('explains where to diagnose provider_unavailable responses', async () => {
+  it('explains how to diagnose failed usage tracking', async () => {
     vi.clearAllMocks()
     const query = {
       select: vi.fn(),
@@ -96,7 +96,7 @@ describe('assistant voice chat', () => {
         data: null,
         error: {
           message: 'Edge Function returned a non-2xx status code',
-          context: new Response(JSON.stringify({ code: 'provider_unavailable' }), { status: 503 }),
+          context: new Response(JSON.stringify({ code: 'usage_tracking_failed' }), { status: 503 }),
         },
       })
     })
@@ -108,7 +108,7 @@ describe('assistant voice chat', () => {
     fireEvent.change(screen.getByLabelText('Tu pregunta'), { target: { value: '¿Qué hago con mi presupuesto?' } })
     fireEvent.click(screen.getByRole('button', { name: 'Enviar pregunta' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/revisa los logs de ai-consult en Supabase/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/tabla ai_usage y los logs de ai-consult en Supabase/i)
   })
 
   it('saves a personal Gemini key through the Edge Function and clears the input', async () => {

@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 
-select plan(39);
+select plan(40);
 
 insert into auth.users (id, email, email_confirmed_at)
 values
@@ -22,6 +22,14 @@ insert into public.ai_chat_messages (user_id, role, content)
 values
   ('11111111-1111-4111-8111-111111111111', 'user', 'Pregunta privada de A'),
   ('22222222-2222-4222-8222-222222222222', 'user', 'Pregunta privada de B');
+
+select ok(
+  has_table_privilege('service_role', 'public.ai_usage', 'SELECT')
+    and has_column_privilege('service_role', 'public.ai_usage', 'status', 'UPDATE')
+    and has_column_privilege('service_role', 'public.ai_usage', 'tokens_in', 'UPDATE')
+    and has_column_privilege('service_role', 'public.ai_usage', 'tokens_out', 'UPDATE'),
+  'El rol de servicio puede consultar el uso y actualizar sus campos de resultado'
+);
 
 select set_config(
   'test.household_a',
