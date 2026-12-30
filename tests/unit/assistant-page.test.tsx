@@ -70,6 +70,47 @@ describe('assistant voice chat', () => {
       .toBeInTheDocument()
   })
 
+  it('explains where to diagnose provider_unavailable responses', async () => {
+    vi.clearAllMocks()
+    const query = {
+      select: vi.fn(),
+      eq: vi.fn(),
+      not: vi.fn(),
+      is: vi.fn(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+      upsert: vi.fn().mockResolvedValue({ error: null }),
+    }
+    query.select.mockReturnValue(query)
+    query.eq.mockReturnValue(query)
+    query.not.mockReturnValue(query)
+    query.is.mockReturnValue(query)
+    mocks.from.mockReturnValue(query)
+    mocks.invoke.mockImplementation((_name: string, options?: { method?: string }) => {
+      if (options?.method === 'GET') {
+        return Promise.resolve({
+          data: { enabled: true, provider: 'gemini', consentVersion: AI_CONSENT_VERSION, hasPersonalKey: true },
+          error: null,
+        })
+      }
+      return Promise.resolve({
+        data: null,
+        error: {
+          message: 'Edge Function returned a non-2xx status code',
+          context: new Response(JSON.stringify({ code: 'provider_unavailable' }), { status: 503 }),
+        },
+      })
+    })
+
+    renderAssistant()
+    await screen.findAllByRole('checkbox')
+    fireEvent.click(screen.getByLabelText(/Acepto que la transcripción/))
+    await waitFor(() => expect(query.upsert).toHaveBeenCalled())
+    fireEvent.change(screen.getByLabelText('Tu pregunta'), { target: { value: '¿Qué hago con mi presupuesto?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar pregunta' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/revisa los logs de ai-consult en Supabase/i)
+  })
+
   it('saves a personal Gemini key through the Edge Function and clears the input', async () => {
     vi.clearAllMocks()
     const query = {

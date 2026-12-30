@@ -64,6 +64,12 @@ async function assistantErrorText(error: unknown) {
           unauthorized: 'La sesión ya no es válida. Cierra sesión e inicia de nuevo.',
           quota_exhausted: 'Ya alcanzaste tu cuota interna de IA para este periodo.',
           invalid_api_key: 'La clave de Gemini no tiene un formato válido.',
+          credential_decryption_failed: 'No se pudo descifrar tu clave guardada. Si se cambió AI_CREDENTIALS_ENCRYPTION_KEY en Supabase, vuelve a guardar tu clave desde “Administrar clave”.',
+          usage_tracking_failed: 'Gemini respondió, pero no se pudo registrar el uso. El administrador debe revisar la tabla ai_usage y los logs de ai-consult en Supabase.',
+          unavailable: 'Gemini rechazó la consulta o no está disponible. Verifica que tu clave personal siga activa y que el modelo GEMINI_MODEL esté habilitado en Supabase.',
+          timeout: 'Gemini tardó demasiado en responder. Intenta de nuevo en unos momentos.',
+          invalid_response: 'Gemini devolvió una respuesta vacía o inválida. El administrador debe revisar el modelo GEMINI_MODEL configurado.',
+          provider_unavailable: 'El servidor no pudo completar la consulta. Revisa los logs de ai-consult en Supabase; no compartas claves ni secretos.',
         }
         if (messages[body.code]) return messages[body.code]
         return `La función de IA respondió con el código ${body.code}.`

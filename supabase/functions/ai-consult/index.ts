@@ -274,18 +274,27 @@ Deno.serve(async (request) => {
     if (!await hasConsent(auth.client, userId)) return jsonResponse(origin, { code: 'consent_required' }, 403)
     const saveHistory = await hasHistoryConsent(auth.client, userId)
 
+    const maxOutputTokens = positiveLimit('AI_MAX_OUTPUT_TOKENS', 500, 600)
+    let apiKey: string
+    try {
+      apiKey = await decryptAiCredential(settings.encryptionKey, userId, credential.encrypted_api_key)
+    } catch {
+      console.error('Personal AI credential could not be decrypted.')
+      return jsonResponse(origin, { code: 'credential_decryption_failed' }, 503)
+    }
+
     const usageId = await reserveRequest(admin, userId, householdId, settings.model)
     if (!usageId) return jsonResponse(origin, { code: 'quota_exhausted' }, 429)
 
+    let failureStage: 'provider' | 'usage' = 'provider'
     try {
-      const apiKey = await decryptAiCredential(settings.encryptionKey, userId, credential.encrypted_api_key)
-      const maxOutputTokens = positiveLimit('AI_MAX_OUTPUT_TOKENS', 500, 600)
       const result = await generateWithGemini({
         apiKey,
         model: settings.model,
         question,
         maxOutputTokens,
       })
+      failureStage = 'usage'
       await updateUsage(admin, usageId, userId, 'success', result.tokensIn, result.tokensOut)
       let historySaved = false
       if (saveHistory) {
@@ -311,7 +320,15 @@ Deno.serve(async (request) => {
       if (error instanceof AiProviderError) {
         return jsonResponse(origin, { code: error.code }, safeErrorStatus(error))
       }
-      console.error('Personal AI request failed.')
+      if (failureStage === 'credential') {
+        console.error('Personal AI credential could not be decrypted.')
+        return jsonResponse(origin, { code: 'credential_decryption_failed' }, 503)
+      }
+      if (failureStage === 'usage') {
+        console.error('AI usage could not be recorded after provider response.')
+        return jsonResponse(origin, { code: 'usage_tracking_failed' }, 503)
+      }
+      console.error('Personal AI request failed during provider execution.')
       return jsonResponse(origin, { code: 'provider_unavailable' }, 503)
     }
   } catch (error) {
