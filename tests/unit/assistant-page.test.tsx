@@ -300,4 +300,50 @@ describe('assistant voice chat', () => {
     await waitFor(() => expect(historyQuery.delete).toHaveBeenCalled())
     expect(await screen.findByText('Se borró tu historial guardado de Supabase.')).toBeInTheDocument()
   })
+
+  it('explains which migration is missing when Supabase has no history table', async () => {
+    vi.clearAllMocks()
+    const consentQuery = {
+      select: vi.fn(),
+      eq: vi.fn(),
+      not: vi.fn(),
+      is: vi.fn(),
+      maybeSingle: vi.fn()
+        .mockResolvedValueOnce({ data: null, error: null })
+        .mockResolvedValueOnce({ data: { granted_at: '2026-01-01', revoked_at: null }, error: null }),
+    }
+    consentQuery.select.mockReturnValue(consentQuery)
+    consentQuery.eq.mockReturnValue(consentQuery)
+    consentQuery.not.mockReturnValue(consentQuery)
+    consentQuery.is.mockReturnValue(consentQuery)
+    let deleting = false
+    const historyQuery = {
+      select: vi.fn(() => {
+        deleting = false
+        return historyQuery
+      }),
+      delete: vi.fn(() => {
+        deleting = true
+        return historyQuery
+      }),
+      eq: vi.fn(() => historyQuery),
+      order: vi.fn(() => historyQuery),
+      then: (resolve: (value: { data: { id: string; role: string; content: string }[] | null; error: { code: string; message: string } | null }) => unknown) =>
+        Promise.resolve(deleting
+          ? { data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.ai_chat_messages' in the schema cache" } }
+          : { data: [{ id: 'saved-1', role: 'user', content: 'Historial anterior' }], error: null })
+          .then(resolve),
+    }
+    mocks.from.mockImplementation((table: string) => table === 'ai_chat_messages' ? historyQuery : consentQuery)
+    mocks.invoke.mockResolvedValue({
+      data: { enabled: true, provider: 'gemini', consentVersion: AI_CONSENT_VERSION, hasPersonalKey: true },
+      error: null,
+    })
+
+    renderAssistant()
+    expect(await screen.findByText('Historial anterior')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Borrar historial guardado' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/202612300006_ai_chat_history\.sql/)
+  })
 })

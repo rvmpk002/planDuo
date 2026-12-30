@@ -44,10 +44,21 @@ type SpeechWindow = Window & {
 }
 
 function errorText(error: unknown) {
-  if (error instanceof Error) return error.message
-  if (typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string') {
-    return error.message
+  const message = error instanceof Error
+    ? error.message
+    : typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string'
+      ? error.message
+      : ''
+  const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+    ? error.code
+    : ''
+  if (
+    message.includes('ai_chat_messages') &&
+    (code === 'PGRST205' || code === '42P01' || message.includes('schema cache'))
+  ) {
+    return 'Supabase aún no tiene la tabla del historial. Aplica 202612300006_ai_chat_history.sql desde la raíz del proyecto con `npx supabase db push` y vuelve a intentar.'
   }
+  if (message) return message
   return 'No se pudo completar la solicitud.'
 }
 
