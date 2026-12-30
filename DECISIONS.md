@@ -1,0 +1,16 @@
+# Decisiones técnicas — PlanDuo
+
+- **Base:** React 19 + TypeScript + Vite. Se prioriza una PWA ligera y mobile-first.
+- **Estilos:** Tailwind CSS v4, con paleta accesible verde petróleo y menta.
+- **Backend:** Supabase Auth/PostgreSQL/RLS. El navegador usa únicamente variables públicas; secretos quedan fuera del bundle.
+- **Dinero:** importes persistidos como `bigint` en centavos. Los importes se validan antes de convertirlos.
+- **Privacidad:** las tablas visibles exponen únicamente registros compartidos o propiedad del usuario autenticado.
+- **Invitaciones:** el enlace usa un token aleatorio de un solo uso, la base conserva solo su SHA-256, expira en siete días y requiere consentimiento explícito de ambas personas.
+- **RLS:** los campos de hogar, cuenta, propietario y creador son inmutables tras insertar; cambios de visibilidad no permiten apropiarse de un registro compartido.
+- **IA:** deshabilitada por defecto. No se implementará envío externo hasta contar con consentimiento granular y evaluación real del proveedor.
+- **Monetización:** deshabilitada. Stripe no se integra sin credenciales y activación explícita.
+- **Demostración:** disponible sin cuenta, con movimientos ficticios y persistencia únicamente en el almacenamiento local del navegador. La UI muestra una advertencia permanente en este modo.
+- **Motor:** las proyecciones usan centavos enteros, registran pagos del mismo día como salidas antes de ingresos cuando el orden no está definido y no recomienda si faltan saldo inicial o gastos esenciales para estimar la reserva.
+- **Recurrencias:** son reglas de proyección virtual, no generan cargos ni pagos. La frecuencia quincenal significa cada 14 días; mensual/anual conserva el día ancla y lo ajusta al último día del mes cuando no existe (incluido 29 de febrero).
+- **Metas y deudas:** los saldos se guardan en centavos y la tasa anual en puntos base. El estimador mensual de deuda usa pago fijo, APR/12, interés redondeado hacia arriba al centavo y máximo 600 pagos; sin tasa registrada muestra el supuesto de 0%. No descuenta pagos de la proyección de efectivo ni modela comisiones o tasas variables.
+- **Estado actual:** Hito 1 validado localmente; núcleo de Hito 2, recurrencias, invitaciones, CRUD de metas/deudas y estimador de liquidación implementados. Las 19 pruebas RLS/pgTAP, Auth local y persistencia CRUD básica pasaron; Auth/RLS remotos y carreras de invitaciones requieren validación aparte.

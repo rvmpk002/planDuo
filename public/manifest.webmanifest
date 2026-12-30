@@ -1,0 +1,19 @@
+{
+  "name": "PlanDuo — Finanzas en pareja",
+  "short_name": "PlanDuo",
+  "description": "Planificación financiera personal y en pareja en México.",
+  "lang": "es-MX",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f7f8f5",
+  "theme_color": "#102d2d",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

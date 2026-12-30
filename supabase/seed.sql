@@ -1,0 +1,2 @@
+-- Authenticated users and their individual households are created by the auth trigger.
+-- Isolation test fixtures are created and rolled back by tests/household_isolation.test.sql.
