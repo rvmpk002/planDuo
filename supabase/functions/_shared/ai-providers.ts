@@ -1,14 +1,11 @@
 import {
   AI_SYSTEM_INSTRUCTION,
-  type AiExplanation,
-  type AiTopic,
-  topicPrompt,
 } from './ai-contract.ts'
 
 export type AiProviderName = 'gemini' | 'groq'
 
 export type AiProviderResult = {
-  explanation: AiExplanation
+  answer: string
   tokensIn: number | null
   tokensOut: number | null
 }
@@ -26,7 +23,7 @@ export class AiProviderError extends Error {
 type ProviderRequest = {
   apiKey: string
   model: string
-  topic: AiTopic
+  question: string
   maxOutputTokens: number
   fetcher?: typeof fetch
 }
@@ -42,38 +39,15 @@ function safeTokenCount(value: unknown) {
     : null
 }
 
-function textList(value: unknown): string[] | null {
-  if (!Array.isArray(value) || value.length > 3) return null
-  const result: string[] = []
-  for (const item of value) {
-    if (typeof item !== 'string' || item.trim().length === 0 || item.length > 240) return null
-    result.push(item.trim())
-  }
-  return result
-}
-
-export function parseAiExplanation(value: unknown): AiExplanation {
-  const object = asRecord(value)
-  if (!object || typeof object.summary !== 'string' || object.summary.trim().length === 0 || object.summary.length > 320) {
+export function parseAiAnswer(value: unknown) {
+  if (typeof value !== 'string') {
     throw new AiProviderError('El proveedor devolvió una respuesta inválida.', 'invalid_response')
   }
-
-  const reasons = textList(object.reasons)
-  const alternatives = textList(object.alternatives)
-  const assumptions = textList(object.assumptions)
-  const warnings = textList(object.warnings)
-  const allText = [object.summary, ...(reasons ?? []), ...(alternatives ?? []), ...(assumptions ?? []), ...(warnings ?? [])]
-  if (!reasons || !alternatives || !assumptions || !warnings || allText.some((text) => /\d|[$€£]|[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(text))) {
-    throw new AiProviderError('El proveedor devolvió una respuesta fuera del formato educativo permitido.', 'invalid_response')
+  const answer = value.trim()
+  if (!answer || answer.length > 3000) {
+    throw new AiProviderError('El proveedor devolvió una respuesta vacía o demasiado larga.', 'invalid_response')
   }
-
-  return {
-    summary: object.summary.trim(),
-    reasons,
-    alternatives,
-    assumptions,
-    warnings,
-  }
+  return answer
 }
 
 async function requestJson(url: string, init: RequestInit, fetcher: typeof fetch): Promise<unknown> {
@@ -108,14 +82,8 @@ function geminiResponse(value: unknown): AiProviderResult {
     : undefined
   if (typeof firstText !== 'string') throw new AiProviderError('El proveedor devolvió una respuesta vacía.', 'invalid_response')
 
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(firstText)
-  } catch {
-    throw new AiProviderError('El proveedor devolvió una respuesta inválida.', 'invalid_response')
-  }
   return {
-    explanation: parseAiExplanation(parsed),
+    answer: parseAiAnswer(firstText),
     tokensIn: safeTokenCount(usage?.promptTokenCount),
     tokensOut: safeTokenCount(usage?.candidatesTokenCount),
   }
@@ -129,14 +97,8 @@ function groqResponse(value: unknown): AiProviderResult {
   const message = asRecord(choice?.message)
   if (typeof message?.content !== 'string') throw new AiProviderError('El proveedor devolvió una respuesta vacía.', 'invalid_response')
 
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(message.content)
-  } catch {
-    throw new AiProviderError('El proveedor devolvió una respuesta inválida.', 'invalid_response')
-  }
   return {
-    explanation: parseAiExplanation(parsed),
+    answer: parseAiAnswer(message.content),
     tokensIn: safeTokenCount(usage?.prompt_tokens),
     tokensOut: safeTokenCount(usage?.completion_tokens),
   }
@@ -151,9 +113,8 @@ export async function generateWithGemini(request: ProviderRequest): Promise<AiPr
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: AI_SYSTEM_INSTRUCTION }] },
-      contents: [{ role: 'user', parts: [{ text: topicPrompt(request.topic) }] }],
+      contents: [{ role: 'user', parts: [{ text: request.question }] }],
       generationConfig: {
-        responseMimeType: 'application/json',
         maxOutputTokens: request.maxOutputTokens,
         temperature: 0,
       },
@@ -174,10 +135,9 @@ export async function generateWithGroq(request: ProviderRequest): Promise<AiProv
       model: request.model,
       messages: [
         { role: 'system', content: AI_SYSTEM_INSTRUCTION },
-        { role: 'user', content: topicPrompt(request.topic) },
+        { role: 'user', content: request.question },
       ],
       max_completion_tokens: request.maxOutputTokens,
-      response_format: { type: 'json_object' },
       temperature: 0,
     }),
   }, fetcher)

@@ -32,8 +32,8 @@
 ## Hito 4
 - [x] Adaptadores Gemini/Groq con pruebas simuladas y límites de respuesta
 - [x] Consentimiento por proveedor, control de cuotas diarias/mensuales y Edge Function protegida
-- [x] Explicaciones locales deterministas y pantalla de asistente con temas cerrados
-- [ ] Validar migración y Edge Function en Supabase remoto tras configurar secretos; IA permanece deshabilitada hasta entonces
+- [x] Chat educativo de texto libre con dictado y respuestas habladas; no adjunta registros financieros de PlanDuo
+- [ ] Validar migraciones y Edge Function en Supabase remoto tras configurar los secretos de cifrado/modelo
 
 ## Hito 5
 - [x] PWA instalable con caché limitada al shell estático, sin almacenar datos ni respuestas financieras

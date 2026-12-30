@@ -1,25 +1,14 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
-import {
-  AI_CONSENT_VERSION,
-  AI_SYSTEM_INSTRUCTION,
-  isAiTopic,
-  topicPrompt,
-  type AiProviderName,
-} from '../_shared/ai-contract.ts'
-import {
-  AiProviderError,
-  generateWithGemini,
-  generateWithGroq,
-} from '../_shared/ai-providers.ts'
+import { AI_CONSENT_VERSION } from '../_shared/ai-contract.ts'
+import { decryptAiCredential, encryptAiCredential, importCredentialEncryptionKey } from '../_shared/credential-crypto.ts'
+import { AiProviderError, generateWithGemini } from '../_shared/ai-providers.ts'
 
-const DEFAULT_ORIGINS = [
-  'https://plan-duo-iota.vercel.app',
-]
+const DEFAULT_ORIGINS = ['https://plan-duo-iota.vercel.app']
+const AI_PROVIDER = 'gemini'
 
 type ProviderSettings = {
-  provider: AiProviderName | null
   model: string | null
-  apiKey: string | null
+  encryptionKey: CryptoKey | null
   enabled: boolean
 }
 
@@ -28,19 +17,13 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>
 }
 
-function providerSettings(): ProviderSettings {
-  const providerValue = Deno.env.get('AI_PROVIDER')?.trim() ?? 'disabled'
-  if (providerValue !== 'gemini' && providerValue !== 'groq') {
-    return { provider: null, model: null, apiKey: null, enabled: false }
-  }
-  const model = Deno.env.get(providerValue === 'gemini' ? 'GEMINI_MODEL' : 'GROQ_MODEL')?.trim() ?? ''
-  const apiKey = Deno.env.get(providerValue === 'gemini' ? 'GEMINI_API_KEY' : 'GROQ_API_KEY')?.trim() ?? ''
-  return {
-    provider: providerValue,
-    model: model || null,
-    apiKey: apiKey || null,
-    enabled: Boolean(model && apiKey),
-  }
+async function providerSettings(): Promise<ProviderSettings> {
+  const model = Deno.env.get('GEMINI_MODEL')?.trim() ?? ''
+  const encodedKey = Deno.env.get('AI_CREDENTIALS_ENCRYPTION_KEY')?.trim() ?? ''
+  if (!model || !encodedKey) return { model: model || null, encryptionKey: null, enabled: false }
+
+  const encryptionKey = await importCredentialEncryptionKey(encodedKey)
+  return { model, encryptionKey, enabled: true }
 }
 
 function positiveLimit(name: string, fallback: number, max: number) {
@@ -63,7 +46,7 @@ function allowedOrigins() {
 function corsHeaders(origin: string | null) {
   const headers = new Headers({
     'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Content-Type': 'application/json',
     Vary: 'Origin',
   })
@@ -71,11 +54,7 @@ function corsHeaders(origin: string | null) {
   return headers
 }
 
-function jsonResponse(
-  origin: string | null,
-  body: Record<string, unknown>,
-  status = 200,
-) {
+function jsonResponse(origin: string | null, body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: corsHeaders(origin) })
 }
 
@@ -85,6 +64,11 @@ function supabaseKeys() {
   const secretKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SUPABASE_SECRET_KEY')
   if (!url || !publishableKey || !secretKey) throw new Error('Supabase function secrets are not configured')
   return { url, publishableKey, secretKey }
+}
+
+function adminClient() {
+  const { url, secretKey } = supabaseKeys()
+  return createClient(url, secretKey, { auth: { autoRefreshToken: false, persistSession: false } })
 }
 
 async function authenticatedClient(request: Request) {
@@ -100,6 +84,17 @@ async function authenticatedClient(request: Request) {
   const { data, error } = await client.auth.getUser(bearer)
   if (error || !data.user) return { client: null, userId: null, error: 'unauthorized' as const }
   return { client, userId: data.user.id, error: null }
+}
+
+async function readJsonBody(request: Request, maxBytes: number) {
+  if (Number(request.headers.get('content-length') ?? '0') > maxBytes) return null
+  try {
+    const rawBody = await request.text()
+    if (new TextEncoder().encode(rawBody).byteLength > maxBytes) return null
+    return JSON.parse(rawBody) as unknown
+  } catch {
+    return null
+  }
 }
 
 async function activeHousehold(client: SupabaseClient, userId: string) {
@@ -122,12 +117,12 @@ async function activeHousehold(client: SupabaseClient, userId: string) {
   return membership?.household_id ?? null
 }
 
-async function hasConsent(client: SupabaseClient, userId: string, provider: AiProviderName) {
+async function hasConsent(client: SupabaseClient, userId: string) {
   const { data, error } = await client
     .from('ai_consents')
     .select('granted_at, revoked_at')
     .eq('user_id', userId)
-    .eq('provider', provider)
+    .eq('provider', AI_PROVIDER)
     .eq('consent_version', AI_CONSENT_VERSION)
     .not('granted_at', 'is', null)
     .is('revoked_at', null)
@@ -140,15 +135,14 @@ async function reserveRequest(
   admin: SupabaseClient,
   userId: string,
   householdId: string,
-  provider: AiProviderName,
   model: string,
 ) {
   const dailyCap = positiveLimit('AI_DAILY_REQUEST_CAP', 3, 100)
-  const monthlyCap = positiveLimit('AI_MONTHLY_HOUSEHOLD_CAP', 5, 100)
+  const monthlyCap = positiveLimit('AI_MONTHLY_USER_CAP', 5, 100)
   const { data, error } = await admin.rpc('reserve_ai_request', {
     p_user_id: userId,
     p_household_id: householdId,
-    p_provider: provider,
+    p_provider: AI_PROVIDER,
     p_model: model,
     p_consent_version: AI_CONSENT_VERSION,
     p_daily_cap: dailyCap,
@@ -179,91 +173,109 @@ function safeErrorStatus(error: AiProviderError) {
 
 Deno.serve(async (request) => {
   const origin = request.headers.get('origin')
-  const origins = allowedOrigins()
-  if (origin && !origins.includes(origin)) return new Response('Forbidden origin', { status: 403 })
+  if (origin && !allowedOrigins().includes(origin)) return new Response('Forbidden origin', { status: 403 })
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(origin) })
-  if (request.method !== 'GET' && request.method !== 'POST') {
+  if (!['GET', 'POST', 'PUT', 'DELETE'].includes(request.method)) {
     return jsonResponse(origin, { code: 'method_not_allowed' }, 405)
   }
 
   try {
     const auth = await authenticatedClient(request)
-    if (auth.error || !auth.client || !auth.userId) {
-      return jsonResponse(origin, { code: 'unauthorized' }, 401)
-    }
+    if (auth.error || !auth.client || !auth.userId) return jsonResponse(origin, { code: 'unauthorized' }, 401)
+    const userId = auth.userId
+    const admin = adminClient()
 
-    const settings = providerSettings()
     if (request.method === 'GET') {
+      const settings = await providerSettings()
+      const { data: credential, error } = await admin.from('user_ai_credentials')
+        .select('user_id')
+        .eq('user_id', userId)
+        .maybeSingle()
+      if (error) throw new Error('Could not check personal AI credential')
       return jsonResponse(origin, {
         consentVersion: AI_CONSENT_VERSION,
         enabled: settings.enabled,
-        provider: settings.provider,
+        provider: AI_PROVIDER,
+        hasPersonalKey: Boolean(credential),
       })
     }
 
-    const contentLength = Number(request.headers.get('content-length') ?? '0')
-    if (contentLength > 1024) return jsonResponse(origin, { code: 'invalid_request' }, 413)
-    let body: unknown
-    try {
-      const rawBody = await request.text()
-      if (new TextEncoder().encode(rawBody).length > 1024) {
-        return jsonResponse(origin, { code: 'invalid_request' }, 413)
-      }
-      body = JSON.parse(rawBody)
-    } catch {
-      return jsonResponse(origin, { code: 'invalid_request' }, 400)
+    if (request.method === 'DELETE') {
+      const { error: consentError } = await admin.from('ai_consents')
+        .update({ revoked_at: new Date().toISOString() })
+        .eq('user_id', userId)
+        .eq('provider', AI_PROVIDER)
+        .eq('consent_version', AI_CONSENT_VERSION)
+      if (consentError) throw new Error('Could not revoke AI consent')
+      const { error: credentialError } = await admin.from('user_ai_credentials').delete().eq('user_id', userId)
+      if (credentialError) throw new Error('Could not remove personal AI credential')
+      return jsonResponse(origin, { deleted: true })
     }
 
-    const bodyObject = asRecord(body)
-    if (!bodyObject || Object.keys(bodyObject).length !== 1 || !isAiTopic(bodyObject.topic)) {
-      return jsonResponse(origin, { code: 'invalid_topic' }, 400)
+    const body = asRecord(await readJsonBody(request, 8192))
+    if (!body) return jsonResponse(origin, { code: 'invalid_request' }, 400)
+
+    if (request.method === 'PUT') {
+      if (Object.keys(body).length !== 1 || typeof body.apiKey !== 'string' ||
+        !body.apiKey.trim() || body.apiKey.trim().length > 512) {
+        return jsonResponse(origin, { code: 'invalid_api_key' }, 400)
+      }
+      const settings = await providerSettings()
+      if (!settings.enabled || !settings.encryptionKey) {
+        return jsonResponse(origin, { code: 'credential_storage_unavailable' }, 503)
+      }
+      const encryptedApiKey = await encryptAiCredential(settings.encryptionKey, userId, body.apiKey.trim())
+      const { error } = await admin.from('user_ai_credentials').upsert({
+        user_id: userId,
+        provider: AI_PROVIDER,
+        encrypted_api_key: encryptedApiKey,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_id' })
+      if (error) throw new Error('Could not save personal AI credential')
+      return jsonResponse(origin, { saved: true })
     }
-    const topic = bodyObject.topic
-    if (!settings.enabled || !settings.provider || !settings.model || !settings.apiKey) {
+
+    if (Object.keys(body).length !== 1 || typeof body.question !== 'string' ||
+      !body.question.trim() || body.question.trim().length > 1200) {
+      return jsonResponse(origin, { code: 'invalid_question' }, 400)
+    }
+    const question = body.question.trim()
+    const settings = await providerSettings()
+    if (!settings.enabled || !settings.model || !settings.encryptionKey) {
       return jsonResponse(origin, { code: 'provider_disabled' }, 503)
     }
 
-    const householdId = await activeHousehold(auth.client, auth.userId)
-    if (!householdId) return jsonResponse(origin, { code: 'active_household_required' }, 403)
-    if (!await hasConsent(auth.client, auth.userId, settings.provider)) {
-      return jsonResponse(origin, { code: 'consent_required' }, 403)
-    }
+    const { data: credential, error: credentialError } = await admin.from('user_ai_credentials')
+      .select('encrypted_api_key')
+      .eq('user_id', userId)
+      .maybeSingle()
+    if (credentialError) throw new Error('Could not load personal AI credential')
+    if (!credential?.encrypted_api_key) return jsonResponse(origin, { code: 'personal_key_required' }, 403)
 
-    const { url, secretKey } = supabaseKeys()
-    const admin = createClient(url, secretKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
-    const usageId = await reserveRequest(admin, auth.userId, householdId, settings.provider, settings.model)
+    const householdId = await activeHousehold(auth.client, userId)
+    if (!householdId) return jsonResponse(origin, { code: 'active_household_required' }, 403)
+    if (!await hasConsent(auth.client, userId)) return jsonResponse(origin, { code: 'consent_required' }, 403)
+
+    const usageId = await reserveRequest(admin, userId, householdId, settings.model)
     if (!usageId) return jsonResponse(origin, { code: 'quota_exhausted' }, 429)
 
     try {
-      const maxInputTokens = positiveLimit('AI_MAX_INPUT_TOKENS', 1200, 4000)
-      const prompt = `${AI_SYSTEM_INSTRUCTION}\n${topicPrompt(topic)}`
-      if (new TextEncoder().encode(prompt).length > maxInputTokens) {
-        await updateUsage(admin, usageId, auth.userId, 'failed')
-        return jsonResponse(origin, { code: 'prompt_limit_exceeded' }, 500)
-      }
-      const maxOutputTokens = positiveLimit('AI_MAX_OUTPUT_TOKENS', 300, 600)
-      const providerRequest = {
-        apiKey: settings.apiKey,
+      const apiKey = await decryptAiCredential(settings.encryptionKey, userId, credential.encrypted_api_key)
+      const maxOutputTokens = positiveLimit('AI_MAX_OUTPUT_TOKENS', 500, 600)
+      const result = await generateWithGemini({
+        apiKey,
         model: settings.model,
-        topic,
+        question,
         maxOutputTokens,
-      }
-      const result = settings.provider === 'gemini'
-        ? await generateWithGemini(providerRequest)
-        : await generateWithGroq(providerRequest)
-      await updateUsage(admin, usageId, auth.userId, 'success', result.tokensIn, result.tokensOut)
-      return jsonResponse(origin, {
-        explanation: result.explanation,
-        provider: settings.provider,
       })
+      await updateUsage(admin, usageId, userId, 'success', result.tokensIn, result.tokensOut)
+      return jsonResponse(origin, { answer: result.answer, provider: AI_PROVIDER })
     } catch (error) {
       try {
         await updateUsage(
           admin,
           usageId,
-          auth.userId,
+          userId,
           error instanceof AiProviderError && error.code === 'rate_limited' ? 'rate_limited' : 'failed',
         )
       } catch {
@@ -272,7 +284,7 @@ Deno.serve(async (request) => {
       if (error instanceof AiProviderError) {
         return jsonResponse(origin, { code: error.code }, safeErrorStatus(error))
       }
-      console.error('AI request failed.')
+      console.error('Personal AI request failed.')
       return jsonResponse(origin, { code: 'provider_unavailable' }, 503)
     }
   } catch (error) {

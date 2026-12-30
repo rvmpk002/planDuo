@@ -1,0 +1,141 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AuthContext, type AuthContextValue } from '../../src/features/auth/auth-context'
+import { AssistantPage } from '../../src/features/assistant/AssistantPage'
+import type { User } from '@supabase/supabase-js'
+import { AI_CONSENT_VERSION } from '../../supabase/functions/_shared/ai-contract'
+
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  from: vi.fn(),
+}))
+
+vi.mock('../../src/lib/supabase', () => ({
+  supabase: {
+    functions: { invoke: mocks.invoke },
+    from: mocks.from,
+  },
+}))
+
+class MockUtterance {
+  lang = ''
+
+  constructor(readonly text: string) {}
+}
+
+let originalSpeechSynthesis: PropertyDescriptor | undefined
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  if (originalSpeechSynthesis) {
+    Object.defineProperty(window, 'speechSynthesis', originalSpeechSynthesis)
+  } else {
+    Reflect.deleteProperty(window, 'speechSynthesis')
+  }
+})
+
+function renderAssistant() {
+  const authValue: AuthContextValue = {
+    user: { id: 'user-1' } as User,
+    session: null,
+    loading: false,
+    configured: true,
+    signIn: vi.fn().mockResolvedValue({ error: null }),
+    signUp: vi.fn().mockResolvedValue({ error: null }),
+    resetPassword: vi.fn().mockResolvedValue({ error: null }),
+    signOut: vi.fn().mockResolvedValue(undefined),
+  }
+  render(
+    <AuthContext.Provider value={authValue}>
+      <AssistantPage />
+    </AuthContext.Provider>,
+  )
+}
+
+describe('assistant voice chat', () => {
+  it('saves a personal Gemini key through the Edge Function and clears the input', async () => {
+    vi.clearAllMocks()
+    const query = {
+      select: vi.fn(),
+      eq: vi.fn(),
+      not: vi.fn(),
+      is: vi.fn(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+    }
+    query.select.mockReturnValue(query)
+    query.eq.mockReturnValue(query)
+    query.not.mockReturnValue(query)
+    query.is.mockReturnValue(query)
+    mocks.from.mockReturnValue(query)
+    mocks.invoke.mockImplementation((_name: string, options?: { method?: string }) => {
+      if (options?.method === 'GET') {
+        return Promise.resolve({
+          data: { enabled: true, provider: 'gemini', consentVersion: AI_CONSENT_VERSION, hasPersonalKey: false },
+          error: null,
+        })
+      }
+      return Promise.resolve({ data: { saved: true }, error: null })
+    })
+
+    renderAssistant()
+    const apiKeyInput = await screen.findByLabelText('Pega tu clave personal')
+    fireEvent.change(apiKeyInput, { target: { value: 'fake-personal-key-for-test' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar mi clave' }))
+
+    await screen.findByText('Ya tienes una clave guardada.')
+    expect(mocks.invoke).toHaveBeenCalledWith('ai-consult', {
+      method: 'PUT',
+      body: { apiKey: 'fake-personal-key-for-test' },
+    })
+    expect(screen.getByLabelText('Reemplazar clave (opcional)')).toHaveValue('')
+  })
+
+  it('sends an explicitly consented question, renders the answer, and speaks it', async () => {
+    vi.clearAllMocks()
+    const query = {
+      select: vi.fn(),
+      eq: vi.fn(),
+      not: vi.fn(),
+      is: vi.fn(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+      upsert: vi.fn().mockResolvedValue({ error: null }),
+    }
+    query.select.mockReturnValue(query)
+    query.eq.mockReturnValue(query)
+    query.not.mockReturnValue(query)
+    query.is.mockReturnValue(query)
+    mocks.from.mockReturnValue(query)
+    mocks.invoke.mockImplementation((_name: string, options?: { method?: string }) => {
+      if (options?.method === 'GET') {
+        return Promise.resolve({
+          data: { enabled: true, provider: 'gemini', consentVersion: AI_CONSENT_VERSION, hasPersonalKey: true },
+          error: null,
+        })
+      }
+      return Promise.resolve({
+        data: { answer: 'Empieza anotando ingresos y compromisos.', provider: 'gemini' },
+        error: null,
+      })
+    })
+    const synthesis = { cancel: vi.fn(), speak: vi.fn() }
+    originalSpeechSynthesis = Object.getOwnPropertyDescriptor(window, 'speechSynthesis')
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: synthesis })
+    vi.stubGlobal('SpeechSynthesisUtterance', MockUtterance)
+
+    renderAssistant()
+    fireEvent.click(await screen.findByRole('checkbox'))
+    await waitFor(() => expect(query.upsert).toHaveBeenCalled())
+    fireEvent.change(screen.getByLabelText('Tu pregunta'), {
+      target: { value: '¿Cómo organizo mis gastos?' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar pregunta' }))
+
+    expect(await screen.findByText('Empieza anotando ingresos y compromisos.')).toBeInTheDocument()
+    expect(mocks.invoke).toHaveBeenCalledWith('ai-consult', {
+      body: { question: '¿Cómo organizo mis gastos?' },
+    })
+    expect(synthesis.speak).toHaveBeenCalled()
+
+  })
+})

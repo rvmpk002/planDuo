@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 
-select plan(30);
+select plan(34);
 
 insert into auth.users (id, email, email_confirmed_at)
 values
@@ -9,6 +9,15 @@ values
   ('22222222-2222-4222-8222-222222222222', 'rls-b@example.test', now()),
   ('33333333-3333-4333-8333-333333333333', 'rls-c@example.test', now()),
   ('44444444-4444-4444-8444-444444444444', 'rls-d@example.test', now());
+
+insert into public.user_ai_credentials (user_id, provider, encrypted_api_key)
+values
+  ('11111111-1111-4111-8111-111111111111', 'gemini', 'ciphertext-test-a'),
+  ('22222222-2222-4222-8222-222222222222', 'gemini', 'ciphertext-test-b');
+insert into public.ai_consents (user_id, provider, consent_version, granted_at)
+values
+  ('11111111-1111-4111-8111-111111111111', 'gemini', 'ai-chat-v2', now()),
+  ('22222222-2222-4222-8222-222222222222', 'gemini', 'ai-chat-v2', now());
 
 select set_config(
   'test.household_a',
@@ -107,6 +116,41 @@ insert into public.debt_goals (
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '22222222-2222-4222-8222-222222222222', true);
+
+select throws_ok(
+  $$select encrypted_api_key from public.user_ai_credentials
+    where user_id = '11111111-1111-4111-8111-111111111111'$$,
+  '42501',
+  'permission denied for table user_ai_credentials',
+  'Los usuarios autenticados no pueden leer claves Gemini cifradas'
+);
+set local role service_role;
+select ok(
+  public.reserve_ai_request(
+    '11111111-1111-4111-8111-111111111111',
+    current_setting('test.household_a')::uuid,
+    'gemini', 'test-model', 'ai-chat-v2', 100, 1
+  ) is not null,
+  'A puede consumir su cuota mensual personal'
+);
+select ok(
+  public.reserve_ai_request(
+    '11111111-1111-4111-8111-111111111111',
+    current_setting('test.household_a')::uuid,
+    'gemini', 'test-model', 'ai-chat-v2', 100, 1
+  ) is null,
+  'La cuota mensual personal de A se aplica al alcanzar el límite'
+);
+select ok(
+  public.reserve_ai_request(
+    '22222222-2222-4222-8222-222222222222',
+    current_setting('test.household_a')::uuid,
+    'gemini', 'test-model', 'ai-chat-v2', 100, 1
+  ) is not null,
+  'B conserva su cuota personal aunque A ya alcanzó el límite'
+);
+reset role;
+set local role authenticated;
 
 select is(
   (select count(*)::integer from public.transactions

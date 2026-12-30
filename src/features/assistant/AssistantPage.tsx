@@ -1,30 +1,72 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { AI_CONSENT_VERSION, AI_TOPICS, isAiTopic, localAiExplanation, type AiExplanation, type AiTopic } from '../../../supabase/functions/_shared/ai-contract'
 import { useAuth } from '../auth/auth-context'
 import { supabase } from '../../lib/supabase'
 
 type AiConfiguration = {
   enabled: boolean
-  provider: 'gemini' | 'groq' | null
+  provider: 'gemini'
   consentVersion: string
+  hasPersonalKey: boolean
 }
 
 type AiResponse = {
-  explanation: AiExplanation
-  provider: 'gemini' | 'groq'
+  answer: string
+  provider: 'gemini'
+}
+
+type ChatMessage = {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+}
+
+type SpeechResultLike = ArrayLike<{ transcript: string }> & { isFinal: boolean }
+type SpeechRecognitionEventLike = Event & {
+  resultIndex: number
+  results: ArrayLike<SpeechResultLike>
+}
+type SpeechRecognitionErrorLike = Event & { error: string }
+type SpeechRecognitionLike = {
+  lang: string
+  continuous: boolean
+  interimResults: boolean
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null
+  onerror: ((event: SpeechRecognitionErrorLike) => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+}
+type SpeechWindow = Window & {
+  SpeechRecognition?: new () => SpeechRecognitionLike
+  webkitSpeechRecognition?: new () => SpeechRecognitionLike
+}
+
+function errorText(error: unknown) {
+  if (error instanceof Error) return error.message
+  if (typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string') {
+    return error.message
+  }
+  return 'No se pudo completar la solicitud.'
 }
 
 export function AssistantPage() {
   const { user } = useAuth()
   const [configuration, setConfiguration] = useState<AiConfiguration | null>(null)
   const [topic, setTopic] = useState<AiTopic>('budget_basics')
+  const [personalApiKey, setPersonalApiKey] = useState('')
   const [consent, setConsent] = useState(false)
   const [consentBusy, setConsentBusy] = useState(false)
+  const [keyBusy, setKeyBusy] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [explanation, setExplanation] = useState<AiExplanation | null>(null)
-  const [source, setSource] = useState<'local' | 'ai'>('local')
+  const [listening, setListening] = useState(false)
+  const [question, setQuestion] = useState('')
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [localExplanation, setLocalExplanation] = useState<AiExplanation | null>(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const chatEndRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let active = true
@@ -38,7 +80,6 @@ export function AssistantPage() {
         if (!data) throw new Error('No recibimos la configuración de IA.')
         if (!active) return
         setConfiguration(data)
-        if (!data.provider) return
 
         const { data: savedConsent, error: consentError } = await supabase.from('ai_consents')
           .select('granted_at, revoked_at')
@@ -50,16 +91,24 @@ export function AssistantPage() {
           .maybeSingle()
         if (consentError) throw consentError
         if (active) setConsent(Boolean(savedConsent))
-      } catch {
-        if (active) setMessage('No se pudo consultar la configuración de IA. La guía local sigue disponible.')
+      } catch (configError) {
+        if (active) setMessage(`No se pudo consultar la configuración de IA: ${errorText(configError)}`)
       }
     }
     void loadConfiguration()
-    return () => { active = false }
+    return () => {
+      active = false
+      recognitionRef.current?.stop()
+      window.speechSynthesis?.cancel()
+    }
   }, [user])
 
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+  }, [messages])
+
   async function updateConsent(nextConsent: boolean) {
-    if (!supabase || !user || !configuration?.provider) return
+    if (!supabase || !user || !configuration) return
     setConsentBusy(true)
     setError('')
     try {
@@ -79,47 +128,158 @@ export function AssistantPage() {
             .eq('provider', configuration.provider)
             .eq('consent_version', configuration.consentVersion || AI_CONSENT_VERSION)
       if (result.error) throw result.error
+      if (!nextConsent) recognitionRef.current?.stop()
       setConsent(nextConsent)
     } catch (consentError) {
-      setError(consentError instanceof Error ? consentError.message : 'No se pudo guardar el consentimiento.')
+      setError(errorText(consentError))
     } finally {
       setConsentBusy(false)
     }
   }
 
-  function showLocalExplanation() {
-    setExplanation(localAiExplanation(topic))
-    setSource('local')
+  async function savePersonalApiKey(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!supabase || !personalApiKey.trim()) return
+    setKeyBusy(true)
     setError('')
-    setMessage('Guía educativa local. No se consultó a un proveedor externo ni se usaron tus registros.')
+    try {
+      const { error: saveError } = await supabase.functions.invoke('ai-consult', {
+        method: 'PUT',
+        body: { apiKey: personalApiKey.trim() },
+      })
+      if (saveError) throw saveError
+      setPersonalApiKey('')
+      setConfiguration((current) => current ? { ...current, hasPersonalKey: true } : current)
+      setMessage('Tu clave personal de Gemini quedó guardada cifrada en Supabase; no se devolverá a este navegador.')
+    } catch (saveError) {
+      setError(`No se pudo guardar la clave: ${errorText(saveError)}`)
+    } finally {
+      setKeyBusy(false)
+    }
   }
 
-  async function requestAiExplanation() {
-    setExplanation(localAiExplanation(topic))
-    setSource('local')
+  async function removePersonalApiKey() {
+    if (!supabase) return
+    setKeyBusy(true)
     setError('')
-    setMessage('')
-    if (!configuration?.enabled || !configuration.provider || !consent || !supabase) {
-      showLocalExplanation()
+    try {
+      const { error: removeError } = await supabase.functions.invoke('ai-consult', { method: 'DELETE' })
+      if (removeError) throw removeError
+      setConfiguration((current) => current ? { ...current, hasPersonalKey: false } : current)
+      setConsent(false)
+      setMessages([])
+      setMessage('Se eliminó tu clave personal y se revocó el consentimiento de IA.')
+    } catch (removeError) {
+      setError(`No se pudo eliminar la clave: ${errorText(removeError)}`)
+    } finally {
+      setKeyBusy(false)
+    }
+  }
+
+  function toggleVoiceInput() {
+    setError('')
+    if (listening) {
+      recognitionRef.current?.stop()
+      return
+    }
+    const speechWindow = window as SpeechWindow
+    const SpeechRecognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition
+    if (!SpeechRecognition) {
+      setError('El dictado por voz no está disponible en este navegador. Puedes escribir tu pregunta.')
+      return
+    }
+    try {
+      const recognition = new SpeechRecognition()
+      recognition.lang = 'es-MX'
+      recognition.continuous = false
+      recognition.interimResults = false
+      recognition.onresult = (event) => {
+        const transcript = Array.from({ length: event.results.length - event.resultIndex }, (_, offset) => {
+          const result = event.results[event.resultIndex + offset]
+          return result?.isFinal ? result[0]?.transcript ?? '' : ''
+        }).filter(Boolean).join(' ').trim()
+        if (transcript) {
+          setQuestion((current) => `${current.trim()}${current.trim() ? ' ' : ''}${transcript}`)
+        }
+      }
+      recognition.onerror = (event) => {
+        setError(`No se pudo reconocer la voz (${event.error}). Puedes intentar de nuevo o escribir tu pregunta.`)
+      }
+      recognition.onend = () => {
+        recognitionRef.current = null
+        setListening(false)
+      }
+      recognitionRef.current = recognition
+      setListening(true)
+      recognition.start()
+    } catch (voiceError) {
+      recognitionRef.current = null
+      setListening(false)
+      setError(errorText(voiceError))
+    }
+  }
+
+  function speakAnswer(text: string) {
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+      setMessage('La respuesta está en el chat. La lectura en voz alta no está disponible en este dispositivo.')
+      return
+    }
+    window.speechSynthesis.cancel()
+    const utterance = new SpeechSynthesisUtterance(text)
+    utterance.lang = 'es-MX'
+    window.speechSynthesis.speak(utterance)
+  }
+
+  async function submitQuestion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const text = question.trim()
+    if (!text || busy) return
+    if (!configuration?.enabled || !configuration.hasPersonalKey || !consent || !supabase) {
+      setError('Configura tu clave personal de Gemini y acepta el consentimiento antes de enviar preguntas.')
+      return
+    }
+    if (text.length > 1200) {
+      setError('La pregunta debe tener 1,200 caracteres o menos.')
       return
     }
 
     setBusy(true)
+    setError('')
+    setMessage('')
+    setLocalExplanation(null)
+    setQuestion('')
+    setMessages((current) => [...current, {
+      id: crypto.randomUUID(),
+      role: 'user',
+      text,
+    }])
     try {
       const { data, error: invokeError } = await supabase.functions.invoke<AiResponse>('ai-consult', {
-        body: { topic },
+        body: { question: text },
       })
       if (invokeError) throw invokeError
-      if (!data?.explanation) throw new Error('La respuesta de IA no está disponible.')
-      setExplanation(data.explanation)
-      setSource('ai')
-      setMessage(`Explicación genérica de ${data.provider}. No contiene datos de tu hogar.`)
-    } catch {
-      setMessage('La IA no está disponible ahora. Mostramos la guía local y no se cambió ningún registro.')
+      if (!data?.answer) throw new Error('La respuesta de IA no está disponible.')
+      setMessages((current) => [...current, {
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        text: data.answer,
+      }])
+      setMessage('Respuesta generada por Google Gemini. Se leyó en voz alta.')
+      speakAnswer(data.answer)
+    } catch (requestError) {
+      setError(`No se pudo obtener respuesta: ${errorText(requestError)}`)
     } finally {
       setBusy(false)
     }
   }
+
+  function showLocalGuide() {
+    setLocalExplanation(localAiExplanation(topic))
+    setError('')
+    setMessage('Guía local: no se envió ninguna pregunta a un proveedor externo.')
+  }
+
+  const canChat = Boolean(configuration?.enabled && configuration.hasPersonalKey && consent && supabase)
 
   return (
     <div>
@@ -129,71 +289,167 @@ export function AssistantPage() {
           <h1>Asistente</h1>
         </div>
       </div>
+
       <section className="panel">
         <p className="text-sm text-slate-700">
-          Elige un tema general. Nunca se envían tu saldo, movimientos, deudas, metas, notas, nombres ni preguntas de texto libre.
-          La IA no recibe contexto de tu hogar ni determina si puedes pagar una compra.
+          Pregunta escribiendo o dictando. La respuesta aparecerá aquí y se leerá en voz alta. El asistente no recibe los registros de PlanDuo.
         </p>
-        <label className="field mt-4">Tema
-          <select value={topic} onChange={(event) => {
-            if (isAiTopic(event.currentTarget.value)) setTopic(event.currentTarget.value)
-          }}>
-            {Object.entries(AI_TOPICS).map(([key, item]) => (
-              <option key={key} value={key}>{item.label}</option>
-            ))}
-          </select>
-        </label>
 
-        {configuration?.provider && (
+        {configuration && (
           <label className="mt-4 flex items-start gap-3 text-sm">
             <input
               className="mt-1"
               type="checkbox"
               checked={consent}
-              disabled={!configuration.enabled || consentBusy}
+              disabled={!configuration.enabled || !configuration.hasPersonalKey || consentBusy || keyBusy}
               onChange={(event) => void updateConsent(event.currentTarget.checked)}
             />
             <span>
-              Acepto enviar solo el tema genérico seleccionado a {configuration.provider === 'gemini' ? 'Google Gemini' : 'Groq'}.
-              No se adjuntan datos de la app. El proveedor externo procesa la consulta conforme a sus políticas.
+              Acepto que la transcripción o el texto de mis preguntas se envíe a Google Gemini para generar respuestas.
+              No se adjuntan movimientos, saldos ni otros datos de mi hogar. Evitaré decir contraseñas, números de cuenta,
+              tarjetas o datos personales. El servicio de voz del navegador/dispositivo puede procesar el audio.
             </span>
           </label>
         )}
 
-        {!configuration?.enabled && (
+        {!configuration && !message && (
+          <p className="mt-4 rounded-xl bg-sand-50 p-3 text-sm text-slate-700" role="status">
+            Comprobando la configuración del asistente…
+          </p>
+        )}
+        {configuration && !configuration.enabled && (
           <p className="mt-4 rounded-xl bg-sand-50 p-3 text-sm text-slate-700">
-            La IA externa no está configurada. Puedes consultar las guías locales; no se enviará ninguna solicitud.
+            El servicio aún no está listo. El administrador debe configurar <code>GEMINI_MODEL</code> y
+            <code> AI_CREDENTIALS_ENCRYPTION_KEY</code> como secretos de la Edge Function y desplegar <code>ai-consult</code>.
           </p>
         )}
 
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button className="button-secondary" type="button" onClick={showLocalExplanation}>
-            Ver guía local
-          </button>
-          {configuration?.enabled && (
+        {configuration?.enabled && (
+          <div className="mt-4 rounded-xl bg-sand-50 p-4">
+            <h2 className="font-semibold">Tu clave personal de Gemini</h2>
+            <p className="mt-1 text-sm text-slate-700">
+              El inicio de sesión con Google no crea una clave de Gemini. Crea una en Google AI Studio y guárdala aquí.
+              Se cifra en el servidor y no vuelve a mostrarse. PlanDuo nunca usa la clave de otra persona.
+            </p>
+            {configuration.hasPersonalKey && (
+              <p className="mt-3 text-sm font-semibold text-petrol-800">Ya tienes una clave guardada.</p>
+            )}
+            <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(event) => void savePersonalApiKey(event)}>
+              <label className="field min-w-64 flex-1">
+                {configuration.hasPersonalKey ? 'Reemplazar clave (opcional)' : 'Pega tu clave personal'}
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={personalApiKey}
+                  onChange={(event) => setPersonalApiKey(event.currentTarget.value)}
+                  maxLength={512}
+                  placeholder="Clave de Google AI Studio"
+                  disabled={keyBusy}
+                  required={!configuration.hasPersonalKey}
+                />
+              </label>
+              <button className="button-secondary" type="submit" disabled={keyBusy || !personalApiKey.trim()}>
+                {keyBusy ? 'Guardando…' : configuration.hasPersonalKey ? 'Guardar nueva clave' : 'Guardar mi clave'}
+              </button>
+              {configuration.hasPersonalKey && (
+                <button className="button-secondary" type="button" disabled={keyBusy} onClick={() => void removePersonalApiKey()}>
+                  Eliminar mi clave
+                </button>
+              )}
+            </form>
+            <p className="mt-2 text-xs text-slate-600">
+              Cada cuenta tiene su propia cuota interna y su propia clave de Google. No compartas la clave con nadie ni la pongas en el chat.
+            </p>
+          </div>
+        )}
+
+        <form className="mt-5 space-y-3" onSubmit={(event) => void submitQuestion(event)}>
+          <label className="field">
+            Tu pregunta
+            <textarea
+              value={question}
+              onChange={(event) => setQuestion(event.currentTarget.value)}
+              maxLength={1200}
+              rows={3}
+              placeholder="Ej. ¿Cómo puedo empezar a organizar un presupuesto?"
+              disabled={!canChat || busy}
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
             <button
-              className="button-primary"
+              className="button-secondary"
               type="button"
-              disabled={!consent || consentBusy || busy}
-              onClick={() => void requestAiExplanation()}
+              disabled={!canChat || busy}
+              onClick={toggleVoiceInput}
             >
-              {busy ? 'Consultando…' : 'Consultar IA'}
+              {listening ? 'Detener dictado' : 'Preguntar con voz'}
             </button>
-          )}
-        </div>
+            <button className="button-primary" type="submit" disabled={!canChat || busy || !question.trim()}>
+              {busy ? 'Preparando respuesta…' : 'Enviar pregunta'}
+            </button>
+          </div>
+          <p className="text-xs text-slate-600">
+            El historial vive solo en la memoria de esta pantalla y se pierde al salir. No se guarda en el navegador ni en Supabase.
+          </p>
+        </form>
+
+        <details className="mt-5">
+          <summary className="cursor-pointer font-semibold">Consultar una guía local sin enviar preguntas</summary>
+          <label className="field mt-3">Tema
+            <select value={topic} onChange={(event) => {
+              if (isAiTopic(event.currentTarget.value)) setTopic(event.currentTarget.value)
+            }}>
+              {Object.entries(AI_TOPICS).map(([key, item]) => (
+                <option key={key} value={key}>{item.label}</option>
+              ))}
+            </select>
+          </label>
+          <button className="button-secondary mt-3" type="button" onClick={showLocalGuide}>Ver guía local</button>
+        </details>
       </section>
 
       {error && <p className="error-message mt-4" role="alert">{error}</p>}
       {message && <p className="mt-4 rounded-xl bg-mint-100 p-3 text-sm text-petrol-950" role="status">{message}</p>}
-      {explanation && (
+
+      {messages.length > 0 && (
+        <section className="panel mt-4" aria-label="Conversación" aria-live="polite">
+          <h2 className="text-lg font-semibold">Chat</h2>
+          <ol className="mt-4 space-y-4">
+            {messages.map((chatMessage) => (
+              <li
+                className={`max-w-[90%] whitespace-pre-wrap rounded-2xl p-4 text-sm ${
+                  chatMessage.role === 'user' ? 'ml-auto bg-petrol-800 text-white' : 'bg-sand-50 text-petrol-950'
+                }`}
+                key={chatMessage.id}
+              >
+                <p className="mb-1 text-xs font-semibold">{chatMessage.role === 'user' ? 'Tú' : 'Asistente'}</p>
+                <p>{chatMessage.text}</p>
+                {chatMessage.role === 'assistant' && (
+                  <button
+                    className="mt-2 text-xs font-semibold underline"
+                    type="button"
+                    onClick={() => speakAnswer(chatMessage.text)}
+                  >
+                    Escuchar respuesta
+                  </button>
+                )}
+              </li>
+            ))}
+          </ol>
+          <div ref={chatEndRef} />
+          <p className="mt-4 text-xs text-slate-500">La respuesta es educativa y no sustituye asesoría financiera profesional.</p>
+        </section>
+      )}
+
+      {localExplanation && (
         <section className="panel mt-4" aria-live="polite">
-          <p className="eyebrow">{source === 'ai' ? 'Respuesta educativa generada' : 'Guía educativa local'}</p>
-          <h2>{explanation.summary}</h2>
+          <p className="eyebrow">Guía educativa local</p>
+          <h2>{localExplanation.summary}</h2>
           {([
-            ['Puntos clave', explanation.reasons],
-            ['Opciones generales', explanation.alternatives],
-            ['Supuestos', explanation.assumptions],
-            ['Avisos', explanation.warnings],
+            ['Puntos clave', localExplanation.reasons],
+            ['Opciones generales', localExplanation.alternatives],
+            ['Supuestos', localExplanation.assumptions],
+            ['Avisos', localExplanation.warnings],
           ] as const).filter(([, items]) => items.length > 0).map(([heading, items]) => (
             <div className="mt-4" key={heading}>
               <h3 className="font-semibold">{heading}</h3>
@@ -202,9 +458,6 @@ export function AssistantPage() {
               </ul>
             </div>
           ))}
-          <p className="mt-4 text-xs text-slate-500">
-            La IA no sustituye los cálculos deterministas ni asesoría financiera profesional.
-          </p>
         </section>
       )}
     </div>

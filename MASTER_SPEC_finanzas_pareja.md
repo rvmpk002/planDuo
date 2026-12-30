@@ -123,29 +123,27 @@ Separar `domain/finance` de UI y proveedores IA. API propuesta:
 
 ## 7. IA: integración gratis y segura
 
-**Objetivo: coste del proveedor IA = 0 durante piloto, sujeto a cuotas reales; no prometer gratuidad ilimitada.** Crear interfaz `AIProvider { generateExplanation(payload): Promise<AIResult> }`, implementaciones `GeminiProvider`, `GroqProvider` y `DisabledProvider`. Configurar `AI_PROVIDER=gemini|groq|disabled`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_API_KEY`, `GROQ_MODEL`, `AI_DAILY_REQUEST_CAP`, `AI_MONTHLY_HOUSEHOLD_CAP`, `AI_MAX_INPUT_TOKENS`, `AI_MAX_OUTPUT_TOKENS`. Verificar modelos, compatibilidad, condiciones comerciales, cuotas y uso de datos con documentación oficial vigente; no codificar nombres obsoletos como constantes inmutables.
+**Objetivo: evitar costos compartidos inesperados; no prometer gratuidad ilimitada.** El MVP de chat usa Gemini con clave personal por usuario. El usuario crea su clave en Google AI Studio; iniciar sesión con Google en PlanDuo no la genera. La clave personal se cifra con AES-GCM en Edge Function antes de persistirla en una tabla no accesible desde roles de cliente. La clave maestra de cifrado solo existe como secreto de servidor y debe respaldarse; rotarla requiere recifrar las credenciales. Configurar el modelo del servidor y límites `AI_DAILY_REQUEST_CAP` y `AI_MONTHLY_USER_CAP`.
 
-**Seguridad/privacidad innegociable:** La modalidad gratuita de Gemini puede utilizar contenido para mejorar productos. **No enviar datos financieros reales, identificadores, nombres, correos, notas médicas ni historiales privados al tier gratuito.** Por defecto la IA está deshabilitada para datos reales. Ofrecer modo demostración con datos sintéticos, o enviar únicamente resumen anonimizado y minimizado después de evaluación de riesgos, aviso transparente y consentimiento específico, sin asumir que anonimizar elimina todo riesgo. Si no se puede garantizar tratamiento adecuado, utilizar explicación local por plantillas deterministas o deshabilitar IA externa. Verificar términos de Groq antes de usar datos reales. Nunca usar consentimiento como sustituto de medidas de seguridad o requisitos legales.
+**Seguridad/privacidad innegociable:** La pregunta escrita o transcrita se envía al proveedor únicamente tras consentimiento explícito y usando la clave personal del usuario. La interfaz advierte que el texto podría incluir datos sensibles, recomienda no compartir identificadores ni credenciales y aclara que no se adjuntan datos de la app. El reconocimiento de voz depende del servicio del navegador/dispositivo. Nunca enviar saldo, movimientos, deudas, metas o historial de PlanDuo en el payload; no persistir historial conversacional. Verificar las condiciones y cuotas vigentes de Google; no prometer gratuidad ilimitada. Nunca usar consentimiento como sustituto de medidas de seguridad o requisitos legales.
 
 ### Flujo de consulta
-1. Autenticar usuario y verificar acceso al hogar.
-2. Validar entrada (longitud, formato, intención permitida); aplicar rate limiting por usuario/hogar/IP y cuota mensual.
-3. Ejecutar motor financiero en servidor sobre datos autorizados.
-4. Crear payload mínimo **sin PII**, preferentemente con resultados numéricos agregados y categorías generales.
-5. Solicitar consentimiento adecuado si aplica y verificar proveedor autorizado.
-6. Enviar al proveedor desde Edge Function con secretos de servidor y timeout.
-7. Validar respuesta, impedir cifras inventadas comparando números con el resultado determinista; mostrar cálculos originales como fuente de verdad.
-8. En 429, timeout, falta de cuota o proveedor deshabilitado: usar explicación local y mensaje claro; **sin failover automático a otro proveedor si cambia el tratamiento de datos**.
-9. Guardar solo métricas de consumo y texto redactado si usuario optó por historial.
-10. Evitar prompt injection: entradas de usuario son datos, no instrucciones del sistema; nunca permitir que la IA ejecute SQL, cambie permisos o cree movimientos.
+1. Autenticar usuario y validar acceso a hogar activo.
+2. Obtener la clave personal cifrada solo en la Edge Function; nunca devolverla al cliente.
+3. Verificar consentimiento por versión y reservar cuota diaria/mensual por usuario bajo bloqueo transaccional.
+4. Validar pregunta (texto, máximo de 1,200 caracteres) y enviar solo esa pregunta a Gemini, sin contexto financiero de la app.
+5. Usar timeout y límites de salida; no registrar preguntas, claves ni respuestas en logs o tablas.
+6. Mostrar la respuesta textual y permitir lectura por voz sintetizada; no guardarla como historial.
+7. En 429, timeout, falta de cuota o proveedor deshabilitado: mostrar error claro y mantener la guía local disponible.
+8. Tratar entrada como contenido no confiable; nunca permitir que la IA ejecute SQL, cambie permisos o cree movimientos.
 
 **Prompt del sistema para asistente (plantilla):**
-> Eres un explicador de escenarios presupuestarios para personas y parejas en México. Los cálculos estructurados proporcionados por el motor son la única fuente de verdad numérica. No inventes saldos, tasas, precios, obligaciones, fechas ni probabilidades. Explica en español sencillo si el gasto parece viable, por qué, qué falta y qué alternativas existen. Distingue hechos registrados, supuestos y escenarios. No prometas resultados ni recomiendes productos financieros específicos. Nunca expongas información privada de otro miembro. Si falta información o el cálculo indica riesgo, dilo claramente. Responde en JSON estructurado con `summary`, `reasons`, `alternatives`, `assumptions`, `warnings`; la UI presenta las cifras directamente desde el motor.
+> Eres un asistente conversacional de educación financiera general para personas adultas en México. Solo recibes la pregunta que la persona escribió o dictó; no tienes acceso a los datos de PlanDuo. Responde en español claro y natural. No des asesoría financiera personalizada, no recomiendes productos ni afirmes que una compra es viable. No solicites contraseñas, números de cuenta, tarjetas, identificaciones ni datos de contacto. Si la pregunta pide una decisión personalizada, explica que no tienes contexto suficiente y ofrece criterios generales.
 
 ## 8. Planes y monetización
 
 Precios **hipotéticos para validación**, en MXN por hogar/pareja, no tarifas confirmadas:
-- Gratis: $0; registro, presupuesto, calendario, simulaciones deterministas básicas; hasta 5 explicaciones IA/mes si hay capacidad gratuita y consentimiento.
+- Gratis: $0; registro, presupuesto, calendario, simulaciones deterministas básicas; hasta 5 consultas IA al mes por usuario, con clave personal, consentimiento y sujeta a la cuota vigente del proveedor.
 - Pareja Inteligente: $79/mes; metas y simulaciones avanzadas, más historial, reportes; cuota IA configurable.
 - Premium IA: $129/mes (o probar $99 como experimento); hasta 30 explicaciones IA/mes **sujetas a capacidad**, nunca vender servicio que no puede sostenerse con cuotas gratuitas.
 - Análisis único de escenario: $49, **futuro**, no habilitar sin pasarela.

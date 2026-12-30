@@ -4,7 +4,7 @@ PlanDuo es una aplicación PWA mobile-first para presupuestos personales o de pa
 
 ## Estado
 
-Están implementados el **Hito 1**, el núcleo del **Hito 2**, partes del **Hito 3** y la primera entrega del **Hito 4**: landing, autenticación, onboarding, movimientos manuales y recurrentes, calendario, dashboard, evaluación determinista de compras, CRUD de metas/deudas, escenario estimado de liquidación y asistente educativo con modo local. IA externa sigue deshabilitada hasta configurar proveedor y secretos; solo recibe temas cerrados y nunca datos financieros del hogar.
+Están implementados el **Hito 1**, el núcleo del **Hito 2**, partes del **Hito 3** y la primera entrega del **Hito 4**: landing, autenticación, onboarding, movimientos manuales y recurrentes, calendario, dashboard, evaluación determinista de compras, CRUD de metas/deudas, escenario estimado de liquidación y chat educativo con dictado y lectura en voz alta. La IA externa requiere que cada persona agregue su propia clave de Gemini; el chat no recibe los registros de PlanDuo.
 
 ## Requisitos
 
@@ -64,16 +64,20 @@ Instala el navegador de E2E una vez con `npx playwright install chromium`. La su
 
 Los movimientos, recurrencias, metas y deudas se consultan y guardan en Supabase. Se mantienen en memoria mientras se renderiza la aplicación, no en almacenamiento del navegador. La sesión de Supabase también se mantiene solo en memoria; al recargar la página, hay que iniciar sesión de nuevo. El service worker almacena únicamente el shell y recursos estáticos para instalación; nunca intercepta ni guarda solicitudes/respuestas de Auth, API o datos financieros.
 
-## Asistente educativo
+## Asistente con voz
 
-El asistente muestra guías educativas locales sin enviar solicitudes. Para activar un proveedor, primero aplica las migraciones y despliega la función:
+El asistente permite escribir o dictar preguntas, muestra la respuesta en un chat y la lee en voz alta. El dictado depende del reconocimiento de voz del navegador/dispositivo; el proveedor recibe la transcripción, no el audio directamente. El historial solo vive en memoria mientras la pantalla está abierta; no se guarda en el navegador ni en Supabase.
+
+El administrador debe elegir un modelo vigente en Google AI Studio, generar una clave maestra aleatoria de 32 bytes para cifrar las claves personales y después aplicar las migraciones y desplegar la función:
 
 ```powers
 npx supabase db push
 npx supabase functions deploy ai-consult
 ```
 
-`supabase/functions/.env.example` contiene los valores de referencia de las Edge Functions; configúralos como secretos de Supabase, no en `.env.local` ni con prefijo `VITE_`. Mantén `AI_PROVIDER=disabled` hasta que evalúes las condiciones vigentes del proveedor y su modelo. Si habilitas Gemini o Groq, configura su clave y modelo del lado servidor, usa los límites conservadores (`3` solicitudes diarias por usuario y `5` por hogar al mes por defecto) y exige consentimiento en la pantalla. Las consultas solo contienen un tema genérico seleccionado; no se guarda historial ni se envían movimientos, saldos o texto libre. No se garantiza disponibilidad ni gratuidad ilimitada.
+Genera la clave maestra una sola vez (por ejemplo, con `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`) y registra `GEMINI_MODEL` y `AI_CREDENTIALS_ENCRYPTION_KEY` en los secretos de Edge Functions de Supabase. Respalda la clave maestra de forma segura: si se pierde o se cambia, las claves guardadas deberán volver a cargarse. Nunca guardes estos valores en `.env.local`, en Git ni con prefijo `VITE_`.
+
+Cada persona crea su propia clave de Gemini en Google AI Studio y la agrega desde el chat; iniciar sesión con Google en PlanDuo no la crea automáticamente. La aplicación la cifra con AES-GCM en el servidor, no la devuelve al navegador y la usa solo para esa cuenta. Se limita a `3` solicitudes diarias y `5` mensuales por usuario; también aplican los límites propios de esa clave/proyecto de Gemini. Cada persona debe aceptar el consentimiento; las preguntas se envían a Google, pero no se adjuntan movimientos, saldos, metas ni otros registros del hogar. El servicio de voz del navegador/dispositivo puede procesar el audio según sus propias condiciones. No se garantiza disponibilidad ni gratuidad ilimitada.
 
 El borrado de cuenta requiere haber iniciado sesión en los últimos 10 minutos y confirmar escribiendo `ELIMINAR`. Los registros privados del solicitante se borran. Si queda otra persona activa, se conserva lo compartido, se le transfieren los registros y la propiedad del hogar; los saldos iniciales de cuentas que eran privadas no se transfieren. Si no queda otra persona activa, se elimina el hogar completo. El secreto de servicio solo se usa en Edge Functions.
 
