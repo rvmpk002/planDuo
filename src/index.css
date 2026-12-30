@@ -50,6 +50,8 @@ h2 { margin-bottom: 0; color: #102d2d; font-size: 1.15rem; font-weight: 700; lin
 .button-primary { display: inline-flex; min-height: 2.75rem; align-items: center; justify-content: center; gap: .5rem; border: 0; border-radius: .75rem; background: #1f5550; padding: .65rem 1rem; color: white; font-size: .9rem; font-weight: 700; text-decoration: none; cursor: pointer; }
 .button-primary:disabled { cursor: wait; opacity: .65; }
 .button-secondary { display: inline-flex; min-height: 2.75rem; align-items: center; justify-content: center; gap: .45rem; border: 1px solid #cbd7d1; border-radius: .75rem; background: white; padding: .65rem 1rem; color: #34413f; font-size: .9rem; font-weight: 700; cursor: pointer; }
+.button-danger { display: inline-flex; min-height: 2.75rem; align-items: center; justify-content: center; border: 0; border-radius: .75rem; background: #9f2822; padding: .65rem 1rem; color: white; font-size: .9rem; font-weight: 700; cursor: pointer; }
+.button-danger:disabled { cursor: not-allowed; opacity: .6; }
 .text-link { color: #1f5550; font-size: .875rem; font-weight: 700; }
 .amount-income { color: #16704f; font-weight: 750; }
 .amount-expense { color: #34413f; font-weight: 700; }
@@ -72,6 +74,8 @@ h2 { margin-bottom: 0; color: #102d2d; font-size: 1.15rem; font-weight: 700; lin
 .calendar-item time { width: 4.4rem; flex-shrink: 0; color: #526461; font-size: .8rem; font-weight: 700; }
 .calendar-dot { width: .55rem; height: .55rem; flex-shrink: 0; border-radius: 50%; background: #68bfa6; }
 .mobile-nav { display: none; }
+.skip-link { position: fixed; z-index: 20; top: .5rem; left: .5rem; transform: translateY(-160%); border-radius: .5rem; background: #102d2d; padding: .75rem 1rem; color: white; font-weight: 700; }
+.skip-link:focus { transform: translateY(0); }
 
 @media (max-width: 700px) {
   .workspace-header { min-height: 3.8rem; padding: .6rem 1rem; }
@@ -81,8 +85,8 @@ h2 { margin-bottom: 0; color: #102d2d; font-size: 1.15rem; font-weight: 700; lin
   .page-heading { align-items: start; flex-direction: column; }
   .page-heading .button-primary { width: 100%; }
   .metric-card { min-height: 7.5rem; }
-  .mobile-nav { position: fixed; z-index: 5; right: 0; bottom: 0; left: 0; display: grid; grid-template-columns: repeat(6, 1fr); border-top: 1px solid #e2e8e4; background: rgb(255 255 255 / 97%); padding: .4rem .25rem max(.4rem, env(safe-area-inset-bottom)); }
-  .mobile-nav a { display: flex; flex-direction: column; gap: .15rem; padding: .35rem .15rem; font-size: .67rem; }
+  .mobile-nav { position: fixed; z-index: 5; right: 0; bottom: 0; left: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid #e2e8e4; background: rgb(255 255 255 / 97%); padding: .4rem .25rem max(.4rem, env(safe-area-inset-bottom)); }
+  .mobile-nav a { display: flex; min-height: 2.75rem; flex-direction: column; justify-content: center; gap: .15rem; padding: .35rem .15rem; font-size: .67rem; }
   .calendar-item { gap: .45rem; }
   .calendar-item time { width: 3.7rem; }
 }

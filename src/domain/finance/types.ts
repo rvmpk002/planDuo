@@ -22,6 +22,7 @@ export type FinancialPlanItem = {
   principal_cents: number | null
   annual_rate_bps: number | null
   min_payment_cents: number | null
+  monthly_fee_cents: number | null
   due_day: number | null
   target_cents: number | null
   saved_cents: number
@@ -36,6 +37,7 @@ export type DebtPayoffResult = {
   months: number
   payoffDate: string | null
   totalInterestCents: number
+  totalFeesCents: number
   totalPaidCents: number
   assumptions: string[]
 }

@@ -4,7 +4,7 @@ PlanDuo es una aplicación PWA mobile-first para presupuestos personales o de pa
 
 ## Estado
 
-Están implementados el **Hito 1**, el núcleo del **Hito 2** y partes del **Hito 3**: landing, autenticación, onboarding, movimientos manuales y recurrentes, calendario, dashboard, evaluación determinista de compras, CRUD de metas/deudas y escenario estimado de liquidación. El dato financiero real no se envía a proveedores IA: IA externa está deshabilitada.
+Están implementados el **Hito 1**, el núcleo del **Hito 2**, partes del **Hito 3** y la primera entrega del **Hito 4**: landing, autenticación, onboarding, movimientos manuales y recurrentes, calendario, dashboard, evaluación determinista de compras, CRUD de metas/deudas, escenario estimado de liquidación y asistente educativo con modo local. IA externa sigue deshabilitada hasta configurar proveedor y secretos; solo recibe temas cerrados y nunca datos financieros del hogar.
 
 ## Requisitos
 
@@ -23,7 +23,7 @@ npm run dev
 
 La aplicación requiere Supabase configurado para iniciar sesión y cargar o guardar información. Si faltan las variables de Supabase, las operaciones se bloquean; no hay modo demo ni almacenamiento alternativo de datos financieros en el navegador.
 
-Las recurrencias se expanden como proyecciones virtuales para calendario y cálculos; no crean cargos, pagos ni movimientos históricos. Las metas y deudas se pueden registrar y editar. El simulador de deuda calcula un escenario con pago fijo, tasa anual dividida entre 12 y sin comisiones; si falta tasa, explicita el supuesto de 0%. No integra esos pagos en el flujo de efectivo. El JSON exporta los registros disponibles; el CSV contiene movimientos registrados.
+Las recurrencias se expanden como proyecciones virtuales para calendario y cálculos; no crean cargos, pagos ni movimientos históricos. Desde una deuda puedes programar el pago mínimo y su comisión mensual como recurrencia; si registras el pago real con la categoría programada y la misma fecha, la proyección no lo duplica. El estimador permite una comisión mensual y un cambio futuro de tasa configurables, con supuestos visibles. El planificador calcula anticipo, mensualidades, intereses y comisiones, compara plazos alternativos y solo recomienda si el calendario completo cabe en el horizonte de 12 meses.
 
 ## Configuración de Supabase
 
@@ -62,7 +62,27 @@ Instala el navegador de E2E una vez con `npx playwright install chromium`. La su
 
 ## Datos y conexión
 
-Los movimientos, recurrencias, metas y deudas se consultan y guardan en Supabase. Se mantienen en memoria mientras se renderiza la aplicación, no en almacenamiento local ni en caché del navegador. La sesión de Supabase también se mantiene solo en memoria; al recargar la página, hay que iniciar sesión de nuevo. La aplicación retira el service worker y elimina claves de datos de demo y sesiones persistidas por versiones anteriores.
+Los movimientos, recurrencias, metas y deudas se consultan y guardan en Supabase. Se mantienen en memoria mientras se renderiza la aplicación, no en almacenamiento del navegador. La sesión de Supabase también se mantiene solo en memoria; al recargar la página, hay que iniciar sesión de nuevo. El service worker almacena únicamente el shell y recursos estáticos para instalación; nunca intercepta ni guarda solicitudes/respuestas de Auth, API o datos financieros.
+
+## Asistente educativo
+
+El asistente muestra guías educativas locales sin enviar solicitudes. Para activar un proveedor, primero aplica las migraciones y despliega la función:
+
+```powers
+npx supabase db push
+npx supabase functions deploy ai-consult
+```
+
+`supabase/functions/.env.example` contiene los valores de referencia de las Edge Functions; configúralos como secretos de Supabase, no en `.env.local` ni con prefijo `VITE_`. Mantén `AI_PROVIDER=disabled` hasta que evalúes las condiciones vigentes del proveedor y su modelo. Si habilitas Gemini o Groq, configura su clave y modelo del lado servidor, usa los límites conservadores (`3` solicitudes diarias por usuario y `5` por hogar al mes por defecto) y exige consentimiento en la pantalla. Las consultas solo contienen un tema genérico seleccionado; no se guarda historial ni se envían movimientos, saldos o texto libre. No se garantiza disponibilidad ni gratuidad ilimitada.
+
+El borrado de cuenta requiere haber iniciado sesión en los últimos 10 minutos y confirmar escribiendo `ELIMINAR`. Los registros privados del solicitante se borran. Si queda otra persona activa, se conserva lo compartido, se le transfieren los registros y la propiedad del hogar; los saldos iniciales de cuentas que eran privadas no se transfieren. Si no queda otra persona activa, se elimina el hogar completo. El secreto de servicio solo se usa en Edge Functions.
+
+Para habilitar ese flujo, aplica las migraciones y despliega `delete-account` en Supabase:
+
+```powers
+npx supabase db push
+npx supabase functions deploy delete-account
+```
 
 ## Esquema principal
 
@@ -90,8 +110,8 @@ Las políticas RLS exigen membresía activa. Los registros privados requieren ad
 - No usar `service_role` en el navegador.
 - No usar nombres obsoletos o valores reales de proveedores IA.
 - No guardar tokens de invitación planos.
-- No enviar datos financieros reales a Gemini/Groq sin una evaluación aprobada y consentimiento específico.
-- Exportación y eliminación completa se implementarán en Hito 5.
+- La integración educativa envía solo temas predefinidos y requiere consentimiento específico; nunca agregar datos financieros del hogar a las solicitudes.
+- El JSON y CSV incluyen movimientos, recurrencias, metas y deudas visibles según RLS. El borrado de cuenta está implementado en la Edge Function protegida; aún falta aplicar y validar la migración en el proyecto remoto.
 
 ## Pruebas RLS
 

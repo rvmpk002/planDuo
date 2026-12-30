@@ -55,7 +55,7 @@ function timeline(
   snapshot: FinanceSnapshot,
   fromDate: string,
   throughDate: string,
-  purchase?: { amountCents: number; date: string },
+  purchases?: { amountCents: number; date: string }[],
 ) {
   if (snapshot.openingBalanceCents === null) return null
   const from = parseDate(fromDate)
@@ -77,7 +77,7 @@ function timeline(
     if (timestamp < from || timestamp > through) continue
     addFlow(timestamp, flowOf(transaction))
   }
-  if (purchase) {
+  for (const purchase of purchases ?? []) {
     const timestamp = parseDate(purchase.date)
     if (timestamp >= from && timestamp <= through) {
       addFlow(timestamp, -purchase.amountCents)
@@ -138,9 +138,20 @@ export function evaluatePurchase(
   purchase: { amountCents: number; date: string },
   rules: { asOfDate: string; horizonDays?: number } = { asOfDate: new Date().toISOString().slice(0, 10) },
 ): PurchaseEvaluation {
-  if (!Number.isSafeInteger(purchase.amountCents) || purchase.amountCents <= 0) {
-    throw new Error('El importe de la compra debe ser positivo y estar expresado en centavos')
+  return evaluatePurchaseSchedule(snapshot, [{ amountCents: purchase.amountCents, date: purchase.date }], rules)
+}
+
+export function evaluatePurchaseSchedule(
+  snapshot: FinanceSnapshot,
+  purchases: { amountCents: number; date: string }[],
+  rules: { asOfDate: string; horizonDays?: number } = { asOfDate: new Date().toISOString().slice(0, 10) },
+): PurchaseEvaluation {
+  if (purchases.length === 0 || purchases.some((purchase) =>
+    !Number.isSafeInteger(purchase.amountCents) || purchase.amountCents <= 0,
+  )) {
+    throw new Error('El plan debe contener pagos positivos expresados en centavos.')
   }
+  const sortedPurchases = [...purchases].sort((a, b) => a.date.localeCompare(b.date))
   const horizonDays = rules.horizonDays ?? 365
   if (!Number.isInteger(horizonDays) || horizonDays < 1 || horizonDays > 366) {
     throw new Error('El horizonte debe ser de 1 a 366 días')
@@ -168,35 +179,41 @@ export function evaluatePurchase(
   const reserve = snapshot.essentialReserveCents!
   const asOf = parseDate(rules.asOfDate)
   const through = dateString(asOf + horizonDays * DAY_MS)
-  const desiredDate = parseDate(purchase.date)
-  if (desiredDate < asOf) throw new Error('La fecha de compra no puede ser anterior a hoy')
-  if (desiredDate > parseDate(through)) {
+  const desiredDate = sortedPurchases[0].date
+  if (parseDate(desiredDate) < asOf) throw new Error('La fecha de compra no puede ser anterior a hoy')
+  if (parseDate(sortedPurchases[sortedPurchases.length - 1].date) > parseDate(through)) {
     return {
       status: 'insufficient_data',
       affordableNow: false,
       earliestSafeDate: null,
       minimumProjectedBalanceCents: null,
       requiredReserveCents: reserve,
-      reasons: ['La fecha elegida queda fuera del horizonte evaluado.'],
+      reasons: ['El calendario completo de pagos queda fuera del horizonte evaluado.'],
       assumptions: [],
-      missingData: ['una fecha dentro del horizonte de 12 meses'],
+      missingData: ['un horizonte que incluya todos los pagos del plan'],
     }
   }
   const balanceIsSafe = (date: string) => {
-    const projected = timeline(snapshot, rules.asOfDate, through, { amountCents: purchase.amountCents, date })
+    const dateOffset = parseDate(date) - parseDate(desiredDate)
+    const shiftedPurchases = sortedPurchases.map((purchase) => ({
+      amountCents: purchase.amountCents,
+      date: dateString(parseDate(purchase.date) + dateOffset),
+    }))
+    const projected = timeline(snapshot, rules.asOfDate, through, shiftedPurchases)
     const minimum = Math.min(getCurrentBalanceCents(snapshot, rules.asOfDate), ...(projected ?? []).map((point) => point.minimumBalanceCents))
     return { safe: minimum >= reserve, minimum }
   }
 
   const nowResult = balanceIsSafe(rules.asOfDate)
-  const selectedDateResult = balanceIsSafe(purchase.date)
+  const selectedDateResult = balanceIsSafe(desiredDate)
   const candidates = new Set<string>([rules.asOfDate])
   for (const transaction of snapshot.transactions) {
     const date = dateOf(transaction)
     if (date >= rules.asOfDate && date <= through && transaction.kind === 'income' && transaction.status !== 'cancelled') {
       candidates.add(date)
       const nextDay = dateString(parseDate(date) + DAY_MS)
-      if (nextDay <= through) candidates.add(nextDay)
+      const duration = parseDate(sortedPurchases[sortedPurchases.length - 1].date) - parseDate(desiredDate)
+      if (dateString(parseDate(nextDay) + duration) <= through) candidates.add(nextDay)
     }
   }
   const orderedCandidates = [...candidates].sort((a, b) => a.localeCompare(b))
@@ -205,11 +222,11 @@ export function evaluatePurchase(
     return {
       status: 'viable',
       affordableNow: nowResult.safe,
-      earliestSafeDate: earliestSafeDate ?? purchase.date,
+      earliestSafeDate: earliestSafeDate ?? desiredDate,
       minimumProjectedBalanceCents: selectedDateResult.minimum,
       requiredReserveCents: reserve,
       reasons: [nowResult.safe
-        ? 'La proyección conserva la reserva recomendada si compras hoy.'
+        ? 'La proyección conserva la reserva recomendada si inicias el plan hoy.'
         : 'La proyección conserva la reserva recomendada para la fecha elegida.'],
       assumptions: ['Se incluyen únicamente movimientos registrados y no cancelados.'],
       missingData: [],

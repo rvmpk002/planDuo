@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { financeExportJson, transactionsToCsv } from '../../src/domain/privacy/export'
+import { financeExportCsv, financeExportJson, transactionsToCsv } from '../../src/domain/privacy/export'
 import type { FinanceTransaction, FinancialPlanItem, RecurrenceRule } from '../../src/domain/finance/types'
 
 const transaction: FinanceTransaction = {
@@ -32,6 +32,7 @@ const financialPlanItem: FinancialPlanItem = {
   principal_cents: null,
   annual_rate_bps: null,
   min_payment_cents: null,
+  monthly_fee_cents: null,
   due_day: null,
   target_cents: 500_000,
   saved_cents: 125_000,
@@ -60,5 +61,18 @@ describe('privacy exports', () => {
     expect(exported.transactions).toEqual([transaction])
     expect(exported.recurrence_rules).toEqual([recurrenceRule])
     expect(exported.financial_plan_items).toEqual([financialPlanItem])
+  })
+
+  it('exports transactions, scheduled payments, and plans to a single safe CSV', () => {
+    const csv = financeExportCsv({
+      transactions: [transaction],
+      recurrenceRules: [recurrenceRule],
+      financialPlanItems: [financialPlanItem],
+    })
+
+    expect(csv).toContain('"Movimiento"')
+    expect(csv).toContain('"Recurrencia"')
+    expect(csv).toContain('"Meta"')
+    expect(csv).toContain(`"'=HYPERLINK(""https://example.test"")"`)
   })
 })

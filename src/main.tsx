@@ -29,20 +29,8 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 )
 
-if ('serviceWorker' in navigator) {
-  void navigator.serviceWorker.getRegistrations().then((registrations) => Promise.all(
-    registrations
-      .filter((registration) => registration.scope === `${window.location.origin}/`)
-      .map((registration) => registration.unregister()),
-  )).catch((error: unknown) => {
-    console.error('No se pudo retirar el service worker anterior de PlanDuo.', error)
-  })
-}
-
-if ('caches' in window) {
-  void caches.keys().then((keys) => Promise.all(
-    keys.filter((key) => key.startsWith('planduo-static-')).map((key) => caches.delete(key)),
-  )).catch((error: unknown) => {
-    console.error('No se pudo eliminar la caché estática anterior de PlanDuo.', error)
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((error: unknown) => {
+    console.error('No se pudo registrar el modo instalable de PlanDuo.', error)
   })
 }

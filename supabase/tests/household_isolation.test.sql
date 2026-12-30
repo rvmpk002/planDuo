@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 
-select plan(19);
+select plan(30);
 
 insert into auth.users (id, email, email_confirmed_at)
 values
@@ -218,6 +218,17 @@ select is(
   1,
   'La invitación persiste el hash y el consentimiento de quien invita'
 );
+select throws_ok(
+  $$select public.create_invitation(
+    current_setting('test.household_d')::uuid,
+    repeat('b', 64),
+    now() + interval '1 day',
+    true
+  )$$,
+  'P0001',
+  'An active invitation already exists',
+  'Un hogar no puede crear una segunda invitación activa'
+);
 
 select set_config('request.jwt.claim.sub', '33333333-3333-4333-8333-333333333333', true);
 select throws_ok(
@@ -248,6 +259,167 @@ select throws_ok(
   'P0001',
   'Invitation already accepted',
   'El enlace de un solo uso no se puede reutilizar'
+);
+select set_config('request.jwt.claim.sub', '44444444-4444-4444-8444-444444444444', true);
+select throws_ok(
+  $$select public.create_invitation(
+    current_setting('test.household_d')::uuid,
+    repeat('c', 64),
+    now() + interval '1 day',
+    true
+  )$$,
+  'P0001',
+  'This household cannot accept another member',
+  'No se crean invitaciones cuando el hogar ya tiene dos integrantes'
+);
+select throws_ok(
+  $$insert into public.household_members(household_id, user_id, role, status)
+    values (
+      current_setting('test.household_d')::uuid,
+      '11111111-1111-4111-8111-111111111111',
+      'member',
+      'active'
+    )$$,
+  'P0001',
+  'A household can have at most two active members',
+  'El trigger impide que una tercera persona se active en el hogar'
+);
+
+insert into public.accounts (
+  id, household_id, owner_user_id, created_by, name, kind, opening_balance_cents, visibility
+) values (
+  'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+  current_setting('test.household_d')::uuid,
+  '44444444-4444-4444-8444-444444444444',
+  '44444444-4444-4444-8444-444444444444',
+  'Cuenta compartida de prueba',
+  'cash',
+  100000,
+  'shared'
+);
+insert into public.transactions (
+  id, household_id, account_id, created_by, owner_user_id, visibility,
+  kind, amount_cents, occurred_on, due_on, category_id, note, status
+) values
+  (
+    'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    current_setting('test.household_d')::uuid,
+    'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    '44444444-4444-4444-8444-444444444444',
+    '44444444-4444-4444-8444-444444444444',
+    'private', 'expense', 1000, current_date, null, null, 'Privado a eliminar', 'posted'
+  ),
+  (
+    'ffffffff-ffff-4fff-8fff-ffffffffffff',
+    current_setting('test.household_d')::uuid,
+    'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    '44444444-4444-4444-8444-444444444444',
+    '44444444-4444-4444-8444-444444444444',
+    'shared', 'expense', 2000, current_date, null, null, 'Compartido a conservar', 'posted'
+  );
+insert into public.accounts (
+  id, household_id, owner_user_id, created_by, name, kind, opening_balance_cents, visibility
+) values (
+  'abababab-abab-4bab-8bab-abababababab',
+  current_setting('test.household_d')::uuid,
+  '44444444-4444-4444-8444-444444444444',
+  '44444444-4444-4444-8444-444444444444',
+  'Cuenta privada de prueba',
+  'cash',
+  99999,
+  'private'
+);
+insert into public.transactions (
+  id, household_id, account_id, created_by, owner_user_id, visibility,
+  kind, amount_cents, occurred_on, due_on, category_id, note, status
+) values (
+  'abababab-abab-4bab-8bab-000000000001',
+  current_setting('test.household_d')::uuid,
+  'abababab-abab-4bab-8bab-abababababab',
+  '44444444-4444-4444-8444-444444444444',
+  '44444444-4444-4444-8444-444444444444',
+  'shared', 'expense', 3000, current_date, null, null, 'Compartido sin exponer saldo privado', 'posted'
+);
+insert into public.ai_usage (household_id, user_id, provider, model, month_key, request_count, status)
+values (
+  current_setting('test.household_d')::uuid,
+  '44444444-4444-4444-8444-444444444444',
+  'gemini',
+  'test-model',
+  to_char(now() at time zone 'UTC', 'YYYY-MM'),
+  1,
+  'success'
+);
+insert into auth.sessions (id, user_id, created_at)
+values
+  (
+    '88888888-8888-4888-8888-888888888888',
+    '44444444-4444-4444-8444-444444444444',
+    now() - interval '1 hour'
+  ),
+  (
+    '99999999-9999-4999-8999-999999999999',
+    '44444444-4444-4444-8444-444444444444',
+    now()
+  );
+set local role service_role;
+select throws_ok(
+  $$select public.delete_account_data(
+    '44444444-4444-4444-8444-444444444444',
+    '88888888-8888-4888-8888-888888888888'
+  )$$,
+  'P0001',
+  'Recent authentication required',
+  'El borrado rechaza una sesión que no es reciente'
+);
+select public.delete_account_data(
+  '44444444-4444-4444-8444-444444444444',
+  '99999999-9999-4999-8999-999999999999'
+);
+reset role;
+select is(
+  (select count(*)::integer from public.transactions
+   where id = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'),
+  0,
+  'El borrado elimina los movimientos privados de quien sale'
+);
+select is(
+  (select owner_user_id::text || ':' || created_by::text from public.transactions
+   where id = 'ffffffff-ffff-4fff-8fff-ffffffffffff'),
+  '33333333-3333-4333-8333-333333333333:33333333-3333-4333-8333-333333333333',
+  'El borrado transfiere al integrante restante los movimientos compartidos'
+);
+select is(
+  (select account.visibility || ':' || account.opening_balance_cents::text || ':' || account.owner_user_id::text
+   from public.transactions tx
+   join public.accounts account on account.id = tx.account_id
+   where tx.id = 'abababab-abab-4bab-8bab-000000000001'),
+  'shared:0:33333333-3333-4333-8333-333333333333',
+  'La transferencia no revela el saldo inicial de una cuenta que era privada'
+);
+select is(
+  (select role from public.household_members
+   where household_id = current_setting('test.household_d')::uuid
+     and user_id = '33333333-3333-4333-8333-333333333333'),
+  'owner',
+  'El integrante restante se convierte en propietario del hogar'
+);
+select is(
+  (select kind from public.households where id = current_setting('test.household_d')::uuid),
+  'individual',
+  'El hogar restante puede volver a invitar a otra pareja'
+);
+select is(
+  (select count(*)::integer from public.ai_usage
+   where household_id = current_setting('test.household_d')::uuid and user_id is null),
+  1,
+  'Se conserva el agregado de cuota sin la identidad de la cuenta eliminada'
+);
+delete from auth.users where id = '44444444-4444-4444-8444-444444444444';
+select is(
+  (select count(*)::integer from auth.users where id = '44444444-4444-4444-8444-444444444444'),
+  0,
+  'El usuario puede eliminarse después de limpiar referencias'
 );
 
 select * from finish();

@@ -132,6 +132,7 @@ function validateFinancialPlanItem(input: NewFinancialPlanItem): NewFinancialPla
     if (input.principal_cents !== null || input.annual_rate_bps !== null || input.min_payment_cents !== null || input.due_day !== null) {
       throw new Error('La meta contiene datos de deuda que no corresponden.')
     }
+    if (input.monthly_fee_cents !== null) throw new Error('La meta contiene una comisión de deuda que no corresponde.')
     if (input.target_date && !z.iso.date().safeParse(input.target_date).success) throw new Error('La fecha objetivo no es válida.')
     if (!input.priority) throw new Error('Selecciona la prioridad de la meta.')
   } else {
@@ -147,6 +148,10 @@ function validateFinancialPlanItem(input: NewFinancialPlanItem): NewFinancialPla
     }
     if (input.min_payment_cents !== null && (!Number.isSafeInteger(input.min_payment_cents) || input.min_payment_cents < 0)) {
       throw new Error('El pago mínimo debe ser cero o mayor.')
+    }
+    if (input.monthly_fee_cents !== null &&
+      (!Number.isSafeInteger(input.monthly_fee_cents) || input.monthly_fee_cents < 0)) {
+      throw new Error('La comisión mensual debe ser cero o mayor.')
     }
     if (input.due_day !== null && (!Number.isInteger(input.due_day) || input.due_day < 1 || input.due_day > 31)) {
       throw new Error('El día de pago debe estar entre 1 y 31.')
@@ -221,7 +226,7 @@ export function useFinanceStore(userId: string | null) {
           .order('starts_on', { ascending: true }),
         supabase
           .from('debt_goals')
-          .select('id, entity_type, name, principal_cents, annual_rate_bps, min_payment_cents, due_day, target_cents, saved_cents, target_date, priority, status, visibility')
+          .select('id, entity_type, name, principal_cents, annual_rate_bps, min_payment_cents, monthly_fee_cents, due_day, target_cents, saved_cents, target_date, priority, status, visibility')
           .eq('household_id', membership.household_id)
           .order('created_at', { ascending: true }),
       ])
@@ -248,6 +253,7 @@ export function useFinanceStore(userId: string | null) {
         principal_cents: row.principal_cents === null ? null : safeCents(row.principal_cents, 'Saldo de deuda'),
         annual_rate_bps: row.annual_rate_bps === null ? null : safeCents(row.annual_rate_bps, 'Tasa anual'),
         min_payment_cents: row.min_payment_cents === null ? null : safeCents(row.min_payment_cents, 'Pago mínimo'),
+        monthly_fee_cents: row.monthly_fee_cents === null ? null : safeCents(row.monthly_fee_cents, 'Comisión mensual'),
         target_cents: row.target_cents === null ? null : safeCents(row.target_cents, 'Objetivo de ahorro'),
         saved_cents: safeCents(row.saved_cents, 'Ahorro'),
       }))
@@ -279,10 +285,17 @@ export function useFinanceStore(userId: string | null) {
 
   useEffect(() => { void Promise.resolve().then(load) }, [load])
 
-  const transactions = useMemo(() => [
-    ...state.transactions,
-    ...expandRecurrenceRules(state.recurrenceRules, localDateOffset(0), 366),
-  ], [state])
+  const transactions = useMemo(() => {
+    const recordedDebtPayments = new Set(state.transactions
+      .filter((transaction) => transaction.kind === 'expense' &&
+        transaction.category.startsWith('Pago deuda: ') &&
+        transaction.status !== 'cancelled')
+      .map((transaction) => `${transaction.category}|${transaction.due_on ?? transaction.occurred_on}`))
+    const projectedOccurrences = expandRecurrenceRules(state.recurrenceRules, localDateOffset(0), 366)
+      .filter((transaction) => !transaction.category.startsWith('Pago deuda: ') ||
+        !recordedDebtPayments.has(`${transaction.category}|${transaction.due_on ?? transaction.occurred_on}`))
+    return [...state.transactions, ...projectedOccurrences]
+  }, [state])
 
   const snapshot = useMemo<FinanceSnapshot>(() => {
     const essentialReserveCents = monthlyEssentialReserve(transactions)

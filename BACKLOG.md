@@ -24,21 +24,24 @@
 - [x] Interfaz de pareja y aceptación autenticada
 - [x] CRUD de registro de metas y deudas, progreso de ahorro y visibilidad privada/compartida
 - [x] Estimador informativo de liquidación de deuda con pago fijo y supuestos explícitos
-- [ ] Integrar pagos de deuda en el flujo de efectivo y modelar tasas/comisiones variables
-- [ ] Simulación avanzada de compra (cuotas, alternativas y escenarios)
-- [ ] Probar carreras de aceptación e invitaciones en PostgreSQL local
+- [x] Programar pagos mínimos de deuda en el flujo mediante recurrencias y simular comisión mensual/cambio futuro de tasa
+- [x] Simulación de compra a plazos con anticipo, calendario, tasa y comisiones, comparación de plazos alternativos y resultado incompleto si excede el horizonte
+- [x] Probar rechazo de invitación duplicada, enlace reutilizado y tercera membresía
+- [ ] Probar carreras simultáneas de aceptación e invitaciones en PostgreSQL local
 
 ## Hito 4
-- [ ] Adaptadores IA con mocks
-- [ ] Consentimientos y cuotas
-- [ ] Explicación local determinista
+- [x] Adaptadores Gemini/Groq con pruebas simuladas y límites de respuesta
+- [x] Consentimiento por proveedor, control de cuotas diarias/mensuales y Edge Function protegida
+- [x] Explicaciones locales deterministas y pantalla de asistente con temas cerrados
+- [ ] Validar migración y Edge Function en Supabase remoto tras configurar secretos; IA permanece deshabilitada hasta entonces
 
 ## Hito 5
-- [ ] PWA completa
+- [x] PWA instalable con caché limitada al shell estático, sin almacenar datos ni respuestas financieras
 - [x] E2E básico de demo en escritorio y viewport móvil
-- [ ] Revisión de accesibilidad WCAG 2.2 AA
-- [x] Exportación básica JSON/CSV de registros disponibles
-- [ ] Exportación completa y eliminación de cuenta/datos
+- [ ] Revisión completa de accesibilidad WCAG 2.2 AA; agregados enlace para saltar al contenido, foco visible y objetivos táctiles
+- [x] Exportación JSON/CSV completa de los registros financieros disponibles según RLS
+- [x] Exportación completa y borrado de cuenta/datos con transferencia de registros compartidos
+- [ ] Aplicar y verificar migraciones y Edge Functions en Supabase remoto
 
 ## Hito 6
 - [ ] Stripe sandbox y producción solo bajo activación explícita; puede diferirse del MVP

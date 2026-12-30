@@ -84,4 +84,31 @@ describe('debt payoff estimator', () => {
       firstPaymentDate: '2027-01-01',
     })).toThrow('menor al pago mínimo')
   })
+
+  it('counts recurring fees and applies a future rate change at the configured payment', () => {
+    const result = simulateDebtPayoff({
+      principalCents: 20_000,
+      annualRateBps: 0,
+      paymentCents: 6_000,
+      monthlyFeeCents: 200,
+      futureAnnualRateBps: 1_200,
+      rateChangeAfterMonths: 2,
+      firstPaymentDate: '2027-01-15',
+    })
+
+    expect(result.status).toBe('paid_off')
+    expect(result.totalFeesCents).toBeGreaterThan(0)
+    expect(result.totalInterestCents).toBeGreaterThan(0)
+    expect(result.assumptions.some((assumption) => assumption.includes('cambia a 12%'))).toBe(true)
+  })
+
+  it('requires both the future rate and its transition month', () => {
+    expect(() => simulateDebtPayoff({
+      principalCents: 10_000,
+      annualRateBps: 0,
+      paymentCents: 2_000,
+      futureAnnualRateBps: 1_000,
+      firstPaymentDate: '2027-01-01',
+    })).toThrow('Indica tanto la tasa futura')
+  })
 })
