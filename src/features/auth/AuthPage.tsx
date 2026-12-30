@@ -52,7 +52,7 @@ export function AuthPage() {
         </h1>
         {!configured && (
           <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="status">
-            Supabase no está configurado. Puedes diseñar la interfaz, pero el acceso real requiere variables públicas.
+            Supabase no está configurado. El acceso y los datos remotos no están disponibles; no se usarán datos locales.
           </p>
         )}
         <form className="mt-6 space-y-4" onSubmit={handleSubmit(submit)} noValidate>

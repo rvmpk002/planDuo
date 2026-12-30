@@ -3,14 +3,13 @@ import { useAuth } from './features/auth/auth-context'
 import { AuthPage } from './features/auth/AuthPage'
 import { LandingPage } from './app/LandingPage'
 import { OnboardingPage } from './features/auth/OnboardingPage'
-import { AppWorkspace, DemoEntry } from './features/workspace/Workspace'
+import { AppWorkspace } from './features/workspace/Workspace'
 import { InviteAcceptancePage } from './features/household/HouseholdPages'
 
 function ProtectedWorkspace() {
   const { user, configured } = useAuth()
-  const demoMode = sessionStorage.getItem('planduo.demo.enabled') === 'true'
-  return demoMode || (configured && user)
-    ? <AppWorkspace demoMode={demoMode} />
+  return configured && user
+    ? <AppWorkspace />
     : <Navigate to="/auth" replace />
 }
 
@@ -32,7 +31,6 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<LandingPage />} />
-      <Route path="/demo" element={<DemoEntry />} />
       <Route path="/auth" element={<AuthRoute />} />
       <Route path="/onboarding" element={user ? <OnboardingPage /> : <Navigate to="/auth" replace />} />
       <Route path="/invite/:token" element={<InviteAcceptancePage />} />

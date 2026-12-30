@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { CalendarDays, ChartNoAxesCombined, CircleDollarSign, Edit2, House, LogOut, Plus, Settings, Target, Trash2, UsersRound, Wallet, X } from 'lucide-react'
 import { centsToMxn, mxnToCents } from '../../domain/finance/money'
@@ -62,15 +62,6 @@ function downloadFile(filename: string, content: string, type: string) {
   anchor.click()
   anchor.remove()
   window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
-}
-
-export function DemoEntry() {
-  const navigate = useNavigate()
-  useEffect(() => {
-    sessionStorage.setItem('planduo.demo.enabled', 'true')
-    navigate('/app', { replace: true })
-  }, [navigate])
-  return <main className="grid min-h-screen place-items-center" aria-busy="true">Preparando datos de demostración…</main>
 }
 
 function TransactionForm({
@@ -708,7 +699,7 @@ function PlannerPage({ store }: { store: Store }) {
   </div>
 }
 
-function SettingsPage({ store, demoMode }: { store: Store; demoMode: boolean }) {
+function SettingsPage({ store }: { store: Store }) {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
@@ -735,16 +726,6 @@ function SettingsPage({ store, demoMode }: { store: Store; demoMode: boolean }) 
     }
   }
 
-  function resetDemo() {
-    if (!demoMode || !window.confirm('Se restablecerán los datos ficticios guardados en este navegador. ¿Continuar?')) return
-    try {
-      store.resetDemo()
-      setMessage('La demo se restableció con datos de ejemplo.')
-    } catch (resetError) {
-      setError(resetError instanceof Error ? resetError.message : 'No se pudo restablecer la demo.')
-    }
-  }
-
   return <div>
     <div className="page-heading"><div><p className="eyebrow">Privacidad y preferencias</p><h1>Configuración</h1></div></div>
     <section className="panel">
@@ -759,26 +740,16 @@ function SettingsPage({ store, demoMode }: { store: Store; demoMode: boolean }) 
       <h2>Uso de IA y pagos</h2>
       <p className="mt-2 text-sm text-slate-600">La IA externa y los pagos están deshabilitados. Las recomendaciones actuales salen del motor determinista y de los movimientos que registraste.</p>
     </section>
-    {demoMode && <section className="panel mt-4">
-      <h2>Datos de demostración</h2>
-      <p className="mt-2 text-sm text-slate-600">La demo usa información ficticia almacenada solo en este navegador.</p>
-      <button className="button-secondary mt-4" onClick={resetDemo}>Restablecer datos ficticios</button>
-    </section>}
     {error && <p className="error-message mt-4" role="alert">{error}</p>}
     {message && <p className="mt-4 rounded-xl bg-mint-100 p-3 text-sm text-petrol-950" role="status">{message}</p>}
   </div>
 }
 
-export function AppWorkspace({ demoMode }: { demoMode: boolean }) {
+export function AppWorkspace() {
   const { user, signOut } = useAuth()
-  const store = useFinanceStore(user?.id ?? null, demoMode)
+  const store = useFinanceStore(user?.id ?? null)
   const navigate = useNavigate()
   const [authError, setAuthError] = useState('')
-
-  async function exitDemo() {
-    sessionStorage.removeItem('planduo.demo.enabled')
-    navigate('/')
-  }
 
   async function exitAccount() {
     setAuthError('')
@@ -806,14 +777,10 @@ export function AppWorkspace({ demoMode }: { demoMode: boolean }) {
           <NavLink to="/app/partner"><UsersRound size={17} /> Pareja</NavLink>
         </nav>
         <div className="header-actions">
-          {demoMode && <span className="demo-badge">Demo ficticia</span>}
-          {demoMode
-            ? <button className="icon-button" aria-label="Salir de demo" onClick={() => void exitDemo()}><LogOut size={18} /></button>
-            : <button className="icon-button" aria-label="Cerrar sesión" onClick={() => void exitAccount()}><LogOut size={18} /></button>}
+          <button className="icon-button" aria-label="Cerrar sesión" onClick={() => void exitAccount()}><LogOut size={18} /></button>
           <Link className="icon-button" aria-label="Configuración" to="/app/settings"><Settings size={18} /></Link>
         </div>
       </header>
-      {demoMode && <div className="demo-notice"><strong>Modo demostración:</strong> los datos son ficticios y se guardan solo en este navegador. No uses información financiera real aquí.</div>}
       {authError && <p className="error-message mx-auto mt-3 max-w-6xl" role="alert">{authError}</p>}
       <main className="workspace-content">
         <Routes>
@@ -822,8 +789,8 @@ export function AppWorkspace({ demoMode }: { demoMode: boolean }) {
           <Route path="calendar" element={<CalendarPage transactions={store.transactions} />} />
           <Route path="planner" element={<PlannerPage store={store} />} />
           <Route path="goals" element={<FinancialPlanPage store={store} />} />
-          <Route path="partner" element={<PartnerPage demoMode={demoMode} />} />
-          <Route path="settings" element={<SettingsPage store={store} demoMode={demoMode} />} />
+          <Route path="partner" element={<PartnerPage />} />
+          <Route path="settings" element={<SettingsPage store={store} />} />
           <Route path="*" element={<Navigate to="/app" replace />} />
         </Routes>
       </main>

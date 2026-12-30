@@ -4,13 +4,13 @@ PlanDuo es una aplicación PWA mobile-first para presupuestos personales o de pa
 
 ## Estado
 
-Están implementados el **Hito 1** (validado en Supabase local; falta probar un proyecto remoto), el núcleo del **Hito 2** y partes del **Hito 3**: landing, demo ficticia, autenticación, onboarding, movimientos manuales y recurrentes, calendario, dashboard, evaluación determinista de compras, CRUD de metas/deudas y escenario estimado de liquidación. El dato financiero real no se envía a proveedores IA: IA externa está deshabilitada.
+Están implementados el **Hito 1**, el núcleo del **Hito 2** y partes del **Hito 3**: landing, autenticación, onboarding, movimientos manuales y recurrentes, calendario, dashboard, evaluación determinista de compras, CRUD de metas/deudas y escenario estimado de liquidación. El dato financiero real no se envía a proveedores IA: IA externa está deshabilitada.
 
 ## Requisitos
 
 - Node.js 20.19+ o 22.12+
 - npm 10 o superior
-- Cuenta opcional de Supabase para autenticación y persistencia
+- Proyecto Supabase para autenticación y persistencia remota
 - Supabase CLI opcional para migraciones locales
 
 ## Arranque
@@ -21,9 +21,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Sin variables de Supabase, la landing y el modo de demostración funcionan sin simular una sesión real. La demo usa exclusivamente movimientos ficticios guardados en el almacenamiento local del navegador. La autenticación y persistencia real requieren configurar Supabase.
-
-Para recorrer la app sin credenciales, abre la landing y elige **Explorar demo**. En demo puedes registrar, editar y eliminar movimientos, recurrencias, metas y deudas, y probar el planificador. No ingreses información financiera real en ese modo.
+La aplicación requiere Supabase configurado para iniciar sesión y cargar o guardar información. Si faltan las variables de Supabase, las operaciones se bloquean; no hay modo demo ni almacenamiento alternativo de datos financieros en el navegador.
 
 Las recurrencias se expanden como proyecciones virtuales para calendario y cálculos; no crean cargos, pagos ni movimientos históricos. Las metas y deudas se pueden registrar y editar. El simulador de deuda calcula un escenario con pago fijo, tasa anual dividida entre 12 y sin comisiones; si falta tasa, explicita el supuesto de 0%. No integra esos pagos en el flujo de efectivo. El JSON exporta los registros disponibles; el CSV contiene movimientos registrados.
 
@@ -58,9 +56,9 @@ npm run test:e2e
 
 Instala el navegador de E2E una vez con `npx playwright install chromium`. La suite corre en escritorio y viewport móvil de 375px; no requiere Supabase.
 
-## PWA y modo sin conexión
+## Datos y conexión
 
-En build de producción la app registra un service worker. Solo almacena el shell y assets estáticos; no cachea respuestas de Supabase ni datos financieros. Sin conexión queda disponible el shell de la aplicación, pero las operaciones remotas necesitan red. La demo conserva únicamente sus datos ficticios en el almacenamiento local.
+Los movimientos, recurrencias, metas y deudas se consultan y guardan en Supabase. Se mantienen en memoria mientras se renderiza la aplicación, no en almacenamiento local ni en caché del navegador. La sesión de autenticación la administra Supabase JS en el navegador. La aplicación retira el service worker y elimina las claves de datos de demo de versiones anteriores.
 
 ## Esquema principal
 

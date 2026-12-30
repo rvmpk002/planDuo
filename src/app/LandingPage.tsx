@@ -22,9 +22,6 @@ export function LandingPage() {
           <Link className="mt-8 inline-flex items-center gap-2 rounded-xl bg-petrol-800 px-5 py-3 font-bold text-white" to="/auth">
             Crear cuenta <ArrowRight size={18} aria-hidden="true" />
           </Link>
-          <Link className="ml-3 mt-8 inline-block rounded-xl border border-petrol-800 px-5 py-3 font-bold text-petrol-800" to="/demo">
-            Explorar demo
-          </Link>
         </div>
         <aside className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm" aria-label="Ejemplo de recomendación">
           <p className="text-sm font-semibold text-slate-500">Próxima compra</p>

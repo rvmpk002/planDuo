@@ -84,7 +84,7 @@ export function InviteAcceptancePage() {
   )
 }
 
-export function PartnerPage({ demoMode }: { demoMode: boolean }) {
+export function PartnerPage() {
   const { user, configured } = useAuth()
   const [householdId, setHouseholdId] = useState<string | null>(null)
   const [role, setRole] = useState<string | null>(null)
@@ -95,7 +95,7 @@ export function PartnerPage({ demoMode }: { demoMode: boolean }) {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [remoteLoading, setRemoteLoading] = useState(true)
-  const shouldLoadRemote = !demoMode && configured && Boolean(user && supabase)
+  const shouldLoadRemote = configured && Boolean(user && supabase)
 
   useEffect(() => {
     if (!shouldLoadRemote || !user || !supabase) return
@@ -209,8 +209,8 @@ export function PartnerPage({ demoMode }: { demoMode: boolean }) {
   return <section className="panel">
     <p className="eyebrow">Tu hogar</p>
     <h1>Finanzas en pareja</h1>
-    {demoMode || !configured
-      ? <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Las invitaciones reales requieren iniciar sesión y configurar Supabase. Esta demo no envía invitaciones.</p>
+    {!configured || !supabase
+      ? <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Supabase no está configurado. No se cargarán ni guardarán datos localmente.</p>
       : <>
         <p className="mt-3 text-slate-600">Comparte solo los registros que marques como compartidos; las cuentas privadas no se muestran a tu pareja.</p>
         {role === 'owner' && householdId && !activeInvitation && (

@@ -10,6 +10,9 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },
 })
 
+localStorage.removeItem('planduo.demo.transactions.v1')
+sessionStorage.removeItem('planduo.demo.enabled')
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
@@ -22,10 +25,20 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 )
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js').catch((error: unknown) => {
-      console.error('No se pudo registrar el service worker de PlanDuo.', error)
-    })
+if ('serviceWorker' in navigator) {
+  void navigator.serviceWorker.getRegistrations().then((registrations) => Promise.all(
+    registrations
+      .filter((registration) => registration.scope === `${window.location.origin}/`)
+      .map((registration) => registration.unregister()),
+  )).catch((error: unknown) => {
+    console.error('No se pudo retirar el service worker anterior de PlanDuo.', error)
+  })
+}
+
+if ('caches' in window) {
+  void caches.keys().then((keys) => Promise.all(
+    keys.filter((key) => key.startsWith('planduo-static-')).map((key) => caches.delete(key)),
+  )).catch((error: unknown) => {
+    console.error('No se pudo eliminar la caché estática anterior de PlanDuo.', error)
   })
 }

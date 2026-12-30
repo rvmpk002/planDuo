@@ -4,46 +4,6 @@ import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import { expandRecurrenceRules } from '../../domain/finance/recurrence'
 import type { FinanceSnapshot, FinanceTransaction, FinancialPlanItem, Priority, RecurrenceCadence, RecurrenceRule, TransactionKind } from '../../domain/finance/types'
 
-const DEMO_KEY = 'planduo.demo.transactions.v1'
-const storedTransactionsSchema = z.array(z.object({
-  id: z.string(),
-  amount_cents: z.number().int().safe(),
-  kind: z.enum(['income', 'expense', 'transfer']),
-  occurred_on: z.iso.date(),
-  due_on: z.iso.date().nullable(),
-  status: z.enum(['planned', 'posted', 'cancelled']),
-  category: z.string(),
-  priority: z.enum(['essential', 'commitment', 'important', 'optional']),
-  note: z.string(),
-  visibility: z.enum(['private', 'shared']),
-}))
-const storedRecurrenceRulesSchema = z.array(z.object({
-  id: z.string(),
-  amount_cents: z.number().int().safe(),
-  kind: z.enum(['income', 'expense']),
-  cadence: z.enum(['weekly', 'biweekly', 'monthly', 'yearly']),
-  starts_on: z.iso.date(),
-  ends_on: z.iso.date().nullable(),
-  category: z.string(),
-  priority: z.enum(['essential', 'commitment', 'important', 'optional']),
-  visibility: z.enum(['private', 'shared']),
-}))
-const storedFinancialPlanItemsSchema = z.array(z.object({
-  id: z.string(),
-  entity_type: z.enum(['debt', 'goal']),
-  name: z.string(),
-  principal_cents: z.number().int().safe().nullable(),
-  annual_rate_bps: z.number().int().safe().nullable(),
-  min_payment_cents: z.number().int().safe().nullable(),
-  due_day: z.number().int().nullable(),
-  target_cents: z.number().int().safe().nullable(),
-  saved_cents: z.number().int().safe(),
-  target_date: z.iso.date().nullable(),
-  priority: z.enum(['essential', 'commitment', 'important', 'optional']).nullable(),
-  status: z.string(),
-  visibility: z.enum(['private', 'shared']),
-}))
-
 export type NewTransaction = {
   amountCents: number
   kind: Exclude<TransactionKind, 'transfer'>
@@ -195,61 +155,6 @@ function validateFinancialPlanItem(input: NewFinancialPlanItem): NewFinancialPla
   return { ...input, name }
 }
 
-function demoSeed(): StoreState {
-  const transaction = (
-    id: string,
-    amount: number,
-    kind: FinanceTransaction['kind'],
-    days: number,
-    category: string,
-    priority: Priority,
-  ): FinanceTransaction => ({
-    id,
-    amount_cents: amount,
-    kind,
-    occurred_on: localDateOffset(days),
-    due_on: localDateOffset(days),
-    status: 'planned',
-    category,
-    priority,
-    note: '',
-    visibility: 'shared',
-  })
-
-  return {
-    openingBalanceCents: 6_250_000,
-    householdId: null,
-    accountId: null,
-    transactions: [
-      transaction('demo-rent', 1_800_000, 'expense', 3, 'Renta', 'essential'),
-      transaction('demo-food', 650_000, 'expense', 6, 'Despensa', 'essential'),
-      transaction('demo-services', 240_000, 'expense', 9, 'Servicios', 'essential'),
-      transaction('demo-payday', 3_500_000, 'income', 14, 'Nómina', 'important'),
-      transaction('demo-phone', 120_000, 'expense', 18, 'Telefonía', 'commitment'),
-    ],
-    recurrenceRules: [],
-    financialPlanItems: [],
-  }
-}
-
-function getStoredDemo(): StoreState {
-  const raw = localStorage.getItem(DEMO_KEY)
-  if (!raw) return demoSeed()
-  const parsed = z.object({
-    transactions: storedTransactionsSchema,
-    openingBalanceCents: z.number().int().safe(),
-    recurrenceRules: storedRecurrenceRulesSchema.optional(),
-    financialPlanItems: storedFinancialPlanItemsSchema.optional(),
-  }).parse(JSON.parse(raw))
-  return {
-    ...demoSeed(),
-    transactions: parsed.transactions,
-    openingBalanceCents: parsed.openingBalanceCents,
-    recurrenceRules: parsed.recurrenceRules ?? [],
-    financialPlanItems: parsed.financialPlanItems ?? [],
-  }
-}
-
 function monthlyEssentialReserve(transactions: FinanceTransaction[]) {
   const today = localDateOffset(0)
   const limit = localDateOffset(30)
@@ -266,7 +171,7 @@ function monthlyEssentialReserve(transactions: FinanceTransaction[]) {
   return reserve > 0 ? reserve : null
 }
 
-export function useFinanceStore(userId: string | null, demoMode: boolean) {
+export function useFinanceStore(userId: string | null) {
   const [state, setState] = useState<StoreState>({ transactions: [], recurrenceRules: [], financialPlanItems: [], openingBalanceCents: null, householdId: null, accountId: null })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -275,10 +180,7 @@ export function useFinanceStore(userId: string | null, demoMode: boolean) {
     setLoading(true)
     setError('')
     try {
-      if (demoMode || !isSupabaseConfigured) {
-        setState(getStoredDemo())
-        return
-      }
+      if (!isSupabaseConfigured || !supabase) throw new Error('Supabase no está configurado. No se cargarán datos locales.')
       if (!supabase || !userId) throw new Error('Inicia sesión para consultar tus datos.')
       const { data: profile, error: profileError } = await supabase
         .from('profiles')
@@ -373,7 +275,7 @@ export function useFinanceStore(userId: string | null, demoMode: boolean) {
     } finally {
       setLoading(false)
     }
-  }, [demoMode, userId])
+  }, [userId])
 
   useEffect(() => { void Promise.resolve().then(load) }, [load])
 
@@ -396,27 +298,7 @@ export function useFinanceStore(userId: string | null, demoMode: boolean) {
   }, [state, transactions])
 
   const addTransaction = useCallback(async (input: NewTransaction) => {
-    if (demoMode || !isSupabaseConfigured) {
-      const next = {
-        ...state,
-        transactions: [{
-          id: crypto.randomUUID(),
-          amount_cents: input.amountCents,
-          kind: input.kind,
-          occurred_on: input.date,
-          due_on: input.date,
-          status: 'planned' as const,
-          category: input.category,
-          priority: input.priority,
-          note: input.note,
-          visibility: input.visibility,
-        }, ...state.transactions],
-      }
-      localStorage.setItem(DEMO_KEY, JSON.stringify(next))
-      setState(next)
-      return
-    }
-
+    if (!isSupabaseConfigured || !supabase) throw new Error('Supabase no está configurado. No se guardarán datos locales.')
     if (!supabase || !userId || !state.householdId || !state.accountId) {
       throw new Error('No hay una cuenta vinculada a este hogar.')
     }
@@ -437,30 +319,11 @@ export function useFinanceStore(userId: string | null, demoMode: boolean) {
     })
     if (insertError) throw insertError
     await load()
-  }, [demoMode, load, state, userId])
+  }, [load, state, userId])
 
   const addRecurrenceRule = useCallback(async (input: NewRecurrenceRule) => {
     input = validateRecurrenceInput(input)
-    if (demoMode || !isSupabaseConfigured) {
-      const next = {
-        ...state,
-        recurrenceRules: [{
-          id: crypto.randomUUID(),
-          amount_cents: input.amountCents,
-          kind: input.kind,
-          cadence: input.cadence,
-          starts_on: input.startsOn,
-          ends_on: input.endsOn,
-          category: input.category,
-          priority: input.priority,
-          visibility: input.visibility,
-        }, ...state.recurrenceRules],
-      }
-      localStorage.setItem(DEMO_KEY, JSON.stringify(next))
-      setState(next)
-      return
-    }
-
+    if (!isSupabaseConfigured || !supabase) throw new Error('Supabase no está configurado. No se guardarán datos locales.')
     if (!supabase || !userId || !state.householdId || !state.accountId) {
       throw new Error('No hay una cuenta vinculada a este hogar.')
     }
@@ -488,16 +351,10 @@ export function useFinanceStore(userId: string | null, demoMode: boolean) {
     })
     if (insertError) throw insertError
     await load()
-  }, [demoMode, load, state, userId])
+  }, [load, state, userId])
 
   const deleteRecurrenceRule = useCallback(async (rule: RecurrenceRule) => {
-    if (demoMode || !isSupabaseConfigured) {
-      const next = { ...state, recurrenceRules: state.recurrenceRules.filter((item) => item.id !== rule.id) }
-      localStorage.setItem(DEMO_KEY, JSON.stringify(next))
-      setState(next)
-      return
-    }
-    if (!supabase) throw new Error('Supabase no está disponible.')
+    if (!isSupabaseConfigured || !supabase) throw new Error('Supabase no está configurado.')
     const { data, error: deleteError } = await supabase.from('recurrence_rules').delete()
       .eq('id', rule.id)
       .select('id')
@@ -505,24 +362,11 @@ export function useFinanceStore(userId: string | null, demoMode: boolean) {
     if (deleteError) throw deleteError
     if (!data) throw new Error('No se encontró la recurrencia o no tienes permiso para cancelarla.')
     await load()
-  }, [demoMode, load, state])
+  }, [load])
 
   const addFinancialPlanItem = useCallback(async (input: NewFinancialPlanItem) => {
     input = validateFinancialPlanItem(input)
-    if (demoMode || !isSupabaseConfigured) {
-      const next = {
-        ...state,
-        financialPlanItems: [{
-          ...input,
-          id: crypto.randomUUID(),
-          status: 'active',
-        }, ...state.financialPlanItems],
-      }
-      localStorage.setItem(DEMO_KEY, JSON.stringify(next))
-      setState(next)
-      return
-    }
-
+    if (!isSupabaseConfigured || !supabase) throw new Error('Supabase no está configurado. No se guardarán datos locales.')
     if (!supabase || !userId || !state.householdId) throw new Error('No hay un hogar vinculado a esta cuenta.')
     const { error: insertError } = await supabase.from('debt_goals').insert({
       ...input,
@@ -532,23 +376,11 @@ export function useFinanceStore(userId: string | null, demoMode: boolean) {
     })
     if (insertError) throw insertError
     await load()
-  }, [demoMode, load, state, userId])
+  }, [load, state, userId])
 
   const updateFinancialPlanItem = useCallback(async (itemId: string, input: NewFinancialPlanItem) => {
     input = validateFinancialPlanItem(input)
-    if (demoMode || !isSupabaseConfigured) {
-      const next = {
-        ...state,
-        financialPlanItems: state.financialPlanItems.map((item) => item.id === itemId
-          ? { ...input, id: itemId, status: item.status }
-          : item),
-      }
-      localStorage.setItem(DEMO_KEY, JSON.stringify(next))
-      setState(next)
-      return
-    }
-
-    if (!supabase) throw new Error('Supabase no está disponible.')
+    if (!isSupabaseConfigured || !supabase) throw new Error('Supabase no está configurado.')
     const { data, error: updateError } = await supabase.from('debt_goals')
       .update(input)
       .eq('id', itemId)
@@ -557,20 +389,10 @@ export function useFinanceStore(userId: string | null, demoMode: boolean) {
     if (updateError) throw updateError
     if (!data) throw new Error('No se encontró la meta o deuda, o no tienes permiso para editarla.')
     await load()
-  }, [demoMode, load, state])
+  }, [load])
 
   const deleteFinancialPlanItem = useCallback(async (item: FinancialPlanItem) => {
-    if (demoMode || !isSupabaseConfigured) {
-      const next = {
-        ...state,
-        financialPlanItems: state.financialPlanItems.filter((existing) => existing.id !== item.id),
-      }
-      localStorage.setItem(DEMO_KEY, JSON.stringify(next))
-      setState(next)
-      return
-    }
-
-    if (!supabase) throw new Error('Supabase no está disponible.')
+    if (!isSupabaseConfigured || !supabase) throw new Error('Supabase no está configurado.')
     const { data, error: deleteError } = await supabase.from('debt_goals').delete()
       .eq('id', item.id)
       .select('id')
@@ -578,31 +400,10 @@ export function useFinanceStore(userId: string | null, demoMode: boolean) {
     if (deleteError) throw deleteError
     if (!data) throw new Error('No se encontró la meta o deuda, o no tienes permiso para eliminarla.')
     await load()
-  }, [demoMode, load, state])
+  }, [load])
 
   const updateTransaction = useCallback(async (transactionId: string, input: NewTransaction) => {
-    if (demoMode || !isSupabaseConfigured) {
-      const next = {
-        ...state,
-        transactions: state.transactions.map((transaction) => transaction.id === transactionId
-          ? {
-              ...transaction,
-              amount_cents: input.amountCents,
-              kind: input.kind,
-              occurred_on: input.date,
-              due_on: input.date,
-              category: input.category,
-              priority: input.priority,
-              note: input.note,
-              visibility: input.visibility,
-            }
-          : transaction),
-      }
-      localStorage.setItem(DEMO_KEY, JSON.stringify(next))
-      setState(next)
-      return
-    }
-
+    if (!isSupabaseConfigured || !supabase) throw new Error('Supabase no está configurado. No se guardarán datos locales.')
     if (!supabase || !userId || !state.householdId || !state.accountId) {
       throw new Error('No hay una cuenta vinculada a este hogar.')
     }
@@ -623,16 +424,10 @@ export function useFinanceStore(userId: string | null, demoMode: boolean) {
     if (updateError) throw updateError
     if (!data) throw new Error('No se encontró el movimiento o no tienes permiso para editarlo.')
     await load()
-  }, [demoMode, load, state, userId])
+  }, [load, state, userId])
 
   const deleteTransaction = useCallback(async (transaction: FinanceTransaction) => {
-    if (demoMode || !isSupabaseConfigured) {
-      const next = { ...state, transactions: state.transactions.filter((item) => item.id !== transaction.id) }
-      localStorage.setItem(DEMO_KEY, JSON.stringify(next))
-      setState(next)
-      return
-    }
-    if (!supabase) throw new Error('Supabase no está disponible.')
+    if (!isSupabaseConfigured || !supabase) throw new Error('Supabase no está configurado.')
     const { data, error: deleteError } = await supabase.from('transactions').delete()
       .eq('id', transaction.id)
       .select('id')
@@ -640,13 +435,7 @@ export function useFinanceStore(userId: string | null, demoMode: boolean) {
     if (deleteError) throw deleteError
     if (!data) throw new Error('No se encontró el movimiento o no tienes permiso para eliminarlo.')
     await load()
-  }, [demoMode, load, state])
-
-  const resetDemo = useCallback(() => {
-    if (!demoMode) throw new Error('El reinicio solo está disponible en modo demostración.')
-    localStorage.removeItem(DEMO_KEY)
-    setState(demoSeed())
-  }, [demoMode])
+  }, [load])
 
   return {
     ...state,
@@ -664,6 +453,5 @@ export function useFinanceStore(userId: string | null, demoMode: boolean) {
     addFinancialPlanItem,
     updateFinancialPlanItem,
     deleteFinancialPlanItem,
-    resetDemo,
   }
 }
