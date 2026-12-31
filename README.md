@@ -30,8 +30,9 @@ Las recurrencias se expanden como proyecciones virtuales para calendario y cálc
 1. Crea un proyecto en Supabase.
 2. Obtén Project URL y la Publishable Key desde Connect/API. Para el entorno local, `npx supabase status` muestra la URL y la clave pública (no uses la Secret/Service Role Key en el navegador).
 3. Configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` en `.env.local`.
-4. En Authentication > URL Configuration agrega `http://localhost:5173/onboarding` y las URLs de producción permitidas.
-5. Aplica migraciones desde Supabase CLI:
+4. En Authentication > URL Configuration agrega `http://localhost:5173/onboarding`, `http://localhost:5173/**` para redirecciones de invitación y las URLs de producción permitidas.
+5. Para habilitar Google, activa el proveedor Google en Authentication > Providers y configura el OAuth Client ID y Client Secret creados en Google Cloud. Usa como URI de redirección de Google la URL de callback que muestra Supabase (normalmente `https://<project-ref>.supabase.co/auth/v1/callback`). Añade también los destinos de la aplicación a la lista de URLs permitidas en Authentication > URL Configuration.
+6. Aplica migraciones desde Supabase CLI:
 
 ```powers
 npx supabase login
@@ -79,7 +80,7 @@ La migración `202612300006_ai_chat_history.sql` crea la tabla de historial con 
 
 Genera la clave maestra una sola vez (por ejemplo, con `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`) y registra `GEMINI_MODEL` y `AI_CREDENTIALS_ENCRYPTION_KEY` en los secretos de Edge Functions de Supabase. Respalda la clave maestra de forma segura: si se pierde o se cambia, las claves guardadas deberán volver a cargarse. Nunca guardes estos valores en `.env.local`, en Git ni con prefijo `VITE_`.
 
-Cada persona crea su propia clave de Gemini en Google AI Studio y la agrega desde el chat; iniciar sesión con Google en PlanDuo no la crea automáticamente. La aplicación la cifra con AES-GCM en el servidor, no la devuelve al navegador y la usa solo para esa cuenta. Se limita a `3` solicitudes diarias y `5` mensuales por usuario; también aplican los límites propios de esa clave/proyecto de Gemini. Cada persona debe aceptar el consentimiento; las preguntas se envían a Google, pero no se adjuntan movimientos, saldos, metas ni otros registros del hogar. El servicio de voz del navegador/dispositivo puede procesar el audio según sus propias condiciones. No se garantiza disponibilidad ni gratuidad ilimitada.
+Cada persona crea su propia clave de Gemini en Google AI Studio y la agrega desde el chat; iniciar sesión con Google en PlanDuo no la crea automáticamente. La aplicación la cifra con AES-GCM en el servidor, no la devuelve al navegador y la usa solo para esa cuenta. PlanDuo no aplica cuotas diarias o mensuales de consultas; también aplican los límites propios de esa clave/proyecto de Gemini. Cada persona debe aceptar el consentimiento; las preguntas se envían a Google, pero no se adjuntan movimientos, saldos, metas ni otros registros del hogar. El servicio de voz del navegador/dispositivo puede procesar el audio según sus propias condiciones. No se garantiza disponibilidad ni gratuidad ilimitada.
 
 El borrado de cuenta requiere haber iniciado sesión en los últimos 10 minutos y confirmar escribiendo `ELIMINAR`. Los registros privados del solicitante se borran. Si queda otra persona activa, se conserva lo compartido, se le transfieren los registros y la propiedad del hogar; los saldos iniciales de cuentas que eran privadas no se transfieren. Si no queda otra persona activa, se elimina el hogar completo. El secreto de servicio solo se usa en Edge Functions.
 

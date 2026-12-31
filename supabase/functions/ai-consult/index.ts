@@ -151,18 +151,14 @@ async function reserveRequest(
   householdId: string,
   model: string,
 ) {
-  const dailyCap = positiveLimit('AI_DAILY_REQUEST_CAP', 3, 100)
-  const monthlyCap = positiveLimit('AI_MONTHLY_USER_CAP', 5, 100)
   const { data, error } = await admin.rpc('reserve_ai_request', {
     p_user_id: userId,
     p_household_id: householdId,
     p_provider: AI_PROVIDER,
     p_model: model,
     p_consent_version: AI_CONSENT_VERSION,
-    p_daily_cap: dailyCap,
-    p_monthly_cap: monthlyCap,
   })
-  if (error) throw new Error('Could not reserve AI quota')
+  if (error) throw new Error('Could not record AI usage')
   return typeof data === 'string' ? data : null
 }
 
@@ -287,7 +283,7 @@ Deno.serve(async (request) => {
     }
 
     const usageId = await reserveRequest(admin, userId, householdId, settings.model)
-    if (!usageId) return jsonResponse(origin, { code: 'quota_exhausted' }, 429)
+    if (!usageId) throw new Error('Could not record AI usage')
 
     let failureStage: 'provider' | 'usage' = 'provider'
     try {

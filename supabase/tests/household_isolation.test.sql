@@ -174,25 +174,25 @@ select ok(
   public.reserve_ai_request(
     '11111111-1111-4111-8111-111111111111',
     current_setting('test.household_a')::uuid,
-    'gemini', 'test-model', 'ai-chat-v2', 100, 1
+    'gemini', 'test-model', 'ai-chat-v2'
   ) is not null,
-  'A puede consumir su cuota mensual personal'
+  'A puede registrar una consulta de IA'
 );
 select ok(
   public.reserve_ai_request(
     '11111111-1111-4111-8111-111111111111',
     current_setting('test.household_a')::uuid,
-    'gemini', 'test-model', 'ai-chat-v2', 100, 1
-  ) is null,
-  'La cuota mensual personal de A se aplica al alcanzar el límite'
+    'gemini', 'test-model', 'ai-chat-v2'
+  ) is not null,
+  'Las consultas de A no se bloquean por una cuota interna'
 );
 select ok(
   public.reserve_ai_request(
     '22222222-2222-4222-8222-222222222222',
     current_setting('test.household_a')::uuid,
-    'gemini', 'test-model', 'ai-chat-v2', 100, 1
+    'gemini', 'test-model', 'ai-chat-v2'
   ) is not null,
-  'B conserva su cuota personal aunque A ya alcanzó el límite'
+  'B puede registrar sus propias consultas'
 );
 reset role;
 set local role authenticated;

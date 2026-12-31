@@ -43,6 +43,9 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: new () => SpeechRecognitionLike
 }
 
+const VOICE_INPUT_MAX_DURATION_MS = 120_000
+const VOICE_RESTART_DELAY_MS = 250
+
 function errorText(error: unknown) {
   const message = error instanceof Error
     ? error.message
@@ -73,7 +76,6 @@ async function assistantErrorText(error: unknown) {
           provider_disabled: 'Faltan GEMINI_MODEL o AI_CREDENTIALS_ENCRYPTION_KEY en los secretos de la Edge Function.',
           personal_key_required: 'Agrega tu clave personal de Gemini para continuar.',
           unauthorized: 'La sesión ya no es válida. Cierra sesión e inicia de nuevo.',
-          quota_exhausted: 'Ya alcanzaste tu cuota interna de IA para este periodo.',
           invalid_api_key: 'La clave de Gemini no tiene un formato válido.',
           credential_decryption_failed: 'No se pudo descifrar tu clave guardada. Si se cambió AI_CREDENTIALS_ENCRYPTION_KEY en Supabase, vuelve a guardar tu clave desde “Administrar clave”.',
           usage_tracking_failed: 'Gemini respondió, pero no se pudo registrar el uso. El administrador debe revisar la tabla ai_usage y los logs de ai-consult en Supabase.',
@@ -116,7 +118,28 @@ function AssistantPageContent({ user }: { user: AuthUser }) {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const voiceSessionActiveRef = useRef(false)
+  const voiceDeadlineRef = useRef(0)
+  const voiceStopTimerRef = useRef<number | null>(null)
+  const voiceRestartTimerRef = useRef<number | null>(null)
+  const speechRecognitionConstructorRef = useRef<SpeechWindow['SpeechRecognition'] | null>(null)
   const chatEndRef = useRef<HTMLDivElement | null>(null)
+
+  function clearVoiceTimers() {
+    if (voiceStopTimerRef.current !== null) window.clearTimeout(voiceStopTimerRef.current)
+    if (voiceRestartTimerRef.current !== null) window.clearTimeout(voiceRestartTimerRef.current)
+    voiceStopTimerRef.current = null
+    voiceRestartTimerRef.current = null
+  }
+
+  function stopVoiceInput() {
+    voiceSessionActiveRef.current = false
+    clearVoiceTimers()
+    const recognition = recognitionRef.current
+    recognitionRef.current = null
+    recognition?.stop()
+    setListening(false)
+  }
 
   useEffect(() => {
     let active = true
@@ -176,7 +199,10 @@ function AssistantPageContent({ user }: { user: AuthUser }) {
     void loadConfiguration()
     return () => {
       active = false
+      voiceSessionActiveRef.current = false
+      clearVoiceTimers()
       recognitionRef.current?.stop()
+      recognitionRef.current = null
       window.speechSynthesis?.cancel()
     }
   }, [user])
@@ -206,7 +232,7 @@ function AssistantPageContent({ user }: { user: AuthUser }) {
             .eq('provider', configuration.provider)
             .eq('consent_version', configuration.consentVersion || AI_CONSENT_VERSION)
       if (result.error) throw result.error
-      if (!nextConsent) recognitionRef.current?.stop()
+      if (!nextConsent) stopVoiceInput()
       setConsent(nextConsent)
     } catch (consentError) {
       setError(errorText(consentError))
@@ -323,7 +349,7 @@ function AssistantPageContent({ user }: { user: AuthUser }) {
   function toggleVoiceInput() {
     setError('')
     if (listening) {
-      recognitionRef.current?.stop()
+      stopVoiceInput()
       return
     }
     const speechWindow = window as SpeechWindow
@@ -332,42 +358,69 @@ function AssistantPageContent({ user }: { user: AuthUser }) {
       setError('El dictado por voz no está disponible en este navegador. Puedes escribir tu pregunta.')
       return
     }
-    try {
-      const recognition = new SpeechRecognition()
-      recognition.lang = 'es-MX'
-      recognition.continuous = false
-      recognition.interimResults = false
-      recognition.onresult = (event) => {
-        const transcript = Array.from({ length: event.results.length - event.resultIndex }, (_, offset) => {
-          const result = event.results[event.resultIndex + offset]
-          return result?.isFinal ? result[0]?.transcript ?? '' : ''
-        }).filter(Boolean).join(' ').trim()
-        if (transcript) {
-          setQuestion((current) => `${current.trim()}${current.trim() ? ' ' : ''}${transcript}`)
+
+    speechRecognitionConstructorRef.current = SpeechRecognition
+    voiceSessionActiveRef.current = true
+    voiceDeadlineRef.current = Date.now() + VOICE_INPUT_MAX_DURATION_MS
+    setListening(true)
+
+    const startRecognition = () => {
+      if (!voiceSessionActiveRef.current || Date.now() >= voiceDeadlineRef.current) {
+        stopVoiceInput()
+        return
+      }
+
+      try {
+        const Recognition = speechRecognitionConstructorRef.current
+        if (!Recognition) {
+          stopVoiceInput()
+          return
         }
-      }
-      recognition.onerror = (event) => {
-        const voiceErrors: Record<string, string> = {
-          network: 'El servicio de voz del navegador no pudo conectarse. Prueba Chrome o Edge, revisa tu conexión y los permisos del micrófono, o escribe tu pregunta.',
-          'not-allowed': 'Permite el acceso al micrófono para este sitio en la configuración del navegador.',
-          'service-not-allowed': 'El navegador bloqueó su servicio de reconocimiento de voz. Prueba Chrome o Edge, o escribe tu pregunta.',
-          'audio-capture': 'No se encontró un micrófono disponible. Conecta uno o escribe tu pregunta.',
-          'no-speech': 'No se detectó voz. Intenta hablar de nuevo o escribe tu pregunta.',
+        const recognition = new Recognition()
+        recognition.lang = 'es-MX'
+        recognition.continuous = true
+        recognition.interimResults = false
+        recognition.onresult = (event) => {
+          const transcript = Array.from({ length: event.results.length - event.resultIndex }, (_, offset) => {
+            const result = event.results[event.resultIndex + offset]
+            return result?.isFinal ? result[0]?.transcript ?? '' : ''
+          }).filter(Boolean).join(' ').trim()
+          if (transcript) {
+            setQuestion((current) => `${current.trim()}${current.trim() ? ' ' : ''}${transcript}`)
+          }
         }
-        setError(voiceErrors[event.error] ?? `No se pudo reconocer la voz (${event.error}). Puedes intentar de nuevo o escribir tu pregunta.`)
+        recognition.onerror = (event) => {
+          const voiceErrors: Record<string, string> = {
+            network: 'El servicio de voz del navegador no pudo conectarse. Prueba Chrome o Edge, revisa tu conexión y los permisos del micrófono, o escribe tu pregunta.',
+            'not-allowed': 'Permite el acceso al micrófono para este sitio en la configuración del navegador.',
+            'service-not-allowed': 'El navegador bloqueó su servicio de reconocimiento de voz. Prueba Chrome o Edge, o escribe tu pregunta.',
+            'audio-capture': 'No se encontró un micrófono disponible. Conecta uno o escribe tu pregunta.',
+            'no-speech': 'No se detectó voz. Intenta hablar de nuevo o escribe tu pregunta.',
+          }
+          setError(voiceErrors[event.error] ?? `No se pudo reconocer la voz (${event.error}). Puedes intentar de nuevo o escribir tu pregunta.`)
+          if (event.error !== 'no-speech') {
+            stopVoiceInput()
+          }
+        }
+        recognition.onend = () => {
+          if (recognitionRef.current !== recognition) return
+          recognitionRef.current = null
+          if (voiceSessionActiveRef.current && Date.now() < voiceDeadlineRef.current) {
+            voiceRestartTimerRef.current = window.setTimeout(startRecognition, VOICE_RESTART_DELAY_MS)
+          } else {
+            stopVoiceInput()
+          }
+        }
+        recognitionRef.current = recognition
+        recognition.start()
+      } catch (voiceError) {
+        stopVoiceInput()
+        setError(errorText(voiceError))
       }
-      recognition.onend = () => {
-        recognitionRef.current = null
-        setListening(false)
-      }
-      recognitionRef.current = recognition
-      setListening(true)
-      recognition.start()
-    } catch (voiceError) {
-      recognitionRef.current = null
-      setListening(false)
-      setError(errorText(voiceError))
     }
+
+    voiceStopTimerRef.current = window.setTimeout(stopVoiceInput, VOICE_INPUT_MAX_DURATION_MS)
+    startRecognition()
   }
 
   function speakAnswer(text: string) {
@@ -539,7 +592,7 @@ function AssistantPageContent({ user }: { user: AuthUser }) {
               </form>
             )}
             <p className="mt-2 text-xs text-slate-600">
-              Cada cuenta tiene su propia cuota interna y su propia clave de Google. No compartas la clave con nadie ni la pongas en el chat.
+              Cada cuenta usa su propia clave de Google. Las cuotas y límites del proveedor siguen aplicando. No compartas la clave con nadie ni la pongas en el chat.
             </p>
           </div>
         )}
@@ -597,6 +650,11 @@ function AssistantPageContent({ user }: { user: AuthUser }) {
               {busy ? 'Preparando respuesta…' : 'Enviar pregunta'}
             </button>
           </div>
+          {listening && (
+            <p className="text-xs text-slate-600">
+              El dictado puede seguir activo hasta 2 minutos; puedes detenerlo antes.
+            </p>
+          )}
           <p className="text-xs text-slate-600">
             {historyConsent
               ? 'El historial se guarda en Supabase solo porque activaste el consentimiento.'

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '../../src/features/auth/auth-context'
 import { AssistantPage } from '../../src/features/assistant/AssistantPage'
@@ -24,14 +24,21 @@ class MockUtterance {
 }
 
 let originalSpeechSynthesis: PropertyDescriptor | undefined
+let originalSpeechRecognition: PropertyDescriptor | undefined
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   if (originalSpeechSynthesis) {
     Object.defineProperty(window, 'speechSynthesis', originalSpeechSynthesis)
   } else {
     Reflect.deleteProperty(window, 'speechSynthesis')
+  }
+  if (originalSpeechRecognition) {
+    Object.defineProperty(window, 'SpeechRecognition', originalSpeechRecognition)
+  } else {
+    Reflect.deleteProperty(window, 'SpeechRecognition')
   }
 })
 
@@ -42,6 +49,7 @@ function renderAssistant() {
     loading: false,
     configured: true,
     signIn: vi.fn().mockResolvedValue({ error: null }),
+    signInWithGoogle: vi.fn().mockResolvedValue({ error: null }),
     signUp: vi.fn().mockResolvedValue({ error: null }),
     resetPassword: vi.fn().mockResolvedValue({ error: null }),
     signOut: vi.fn().mockResolvedValue(undefined),
@@ -199,6 +207,65 @@ describe('assistant voice chat', () => {
     expect(mocks.from).not.toHaveBeenCalledWith('ai_chat_messages')
     expect(synthesis.speak).toHaveBeenCalled()
 
+  })
+
+  it('restarts recognition after an automatic end and stops after two minutes', async () => {
+    vi.clearAllMocks()
+    const query = {
+      select: vi.fn(),
+      eq: vi.fn(),
+      not: vi.fn(),
+      is: vi.fn(),
+      maybeSingle: vi.fn()
+        .mockResolvedValueOnce({ data: { granted_at: '2026-01-01', revoked_at: null }, error: null })
+        .mockResolvedValueOnce({ data: null, error: null }),
+    }
+    query.select.mockReturnValue(query)
+    query.eq.mockReturnValue(query)
+    query.not.mockReturnValue(query)
+    query.is.mockReturnValue(query)
+    mocks.from.mockReturnValue(query)
+    mocks.invoke.mockResolvedValue({
+      data: { enabled: true, provider: 'gemini', consentVersion: AI_CONSENT_VERSION, hasPersonalKey: true },
+      error: null,
+    })
+
+    const recognitions: Array<{
+      continuous: boolean
+      onend: (() => void) | null
+      start: ReturnType<typeof vi.fn>
+      stop: ReturnType<typeof vi.fn>
+    }> = []
+    class MockRecognition {
+      continuous = false
+      onend: (() => void) | null = null
+      start = vi.fn()
+      stop = vi.fn()
+
+      constructor() {
+        recognitions.push(this)
+      }
+    }
+    originalSpeechRecognition = Object.getOwnPropertyDescriptor(window, 'SpeechRecognition')
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: MockRecognition })
+
+    renderAssistant()
+    const voiceButton = await screen.findByRole('button', { name: 'Preguntar con voz' })
+    await waitFor(() => expect(voiceButton).toBeEnabled())
+
+    vi.useFakeTimers()
+    fireEvent.click(voiceButton)
+    expect(recognitions[0]?.continuous).toBe(true)
+    expect(recognitions[0]?.start).toHaveBeenCalled()
+
+    recognitions[0]?.onend?.()
+    await act(async () => vi.advanceTimersByTimeAsync(250))
+    expect(recognitions).toHaveLength(2)
+    expect(recognitions[1]?.start).toHaveBeenCalled()
+
+    await act(async () => vi.advanceTimersByTimeAsync(119_750))
+    expect(recognitions[1]?.stop).toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Preguntar con voz' })).toBeEnabled()
   })
 
   it('restores saved messages when the account history consent is active', async () => {

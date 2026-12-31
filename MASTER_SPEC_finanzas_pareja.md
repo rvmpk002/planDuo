@@ -123,14 +123,14 @@ Separar `domain/finance` de UI y proveedores IA. API propuesta:
 
 ## 7. IA: integración gratis y segura
 
-**Objetivo: evitar costos compartidos inesperados; no prometer gratuidad ilimitada.** El MVP de chat usa Gemini con clave personal por usuario. El usuario crea su clave en Google AI Studio; iniciar sesión con Google en PlanDuo no la genera. La clave personal se cifra con AES-GCM en Edge Function antes de persistirla en una tabla no accesible desde roles de cliente. La clave maestra de cifrado solo existe como secreto de servidor y debe respaldarse; rotarla requiere recifrar las credenciales. Configurar el modelo del servidor y límites `AI_DAILY_REQUEST_CAP` y `AI_MONTHLY_USER_CAP`.
+**Objetivo: evitar costos compartidos inesperados; no prometer gratuidad ilimitada.** El MVP de chat usa Gemini con clave personal por usuario. El usuario crea su clave en Google AI Studio; iniciar sesión con Google en PlanDuo no la genera. La clave personal se cifra con AES-GCM en Edge Function antes de persistirla en una tabla no accesible desde roles de cliente. La clave maestra de cifrado solo existe como secreto de servidor y debe respaldarse; rotarla requiere recifrar las credenciales. PlanDuo no aplica cuotas diarias o mensuales de consultas; siguen vigentes las cuotas y límites del proveedor y del usuario.
 
 **Seguridad/privacidad innegociable:** La pregunta escrita o transcrita se envía al proveedor únicamente tras consentimiento explícito y usando la clave personal del usuario. La interfaz advierte que el texto podría incluir datos sensibles, recomienda no compartir identificadores ni credenciales y aclara que no se adjuntan datos de la app. El reconocimiento de voz depende del servicio del navegador/dispositivo. Nunca enviar saldo, movimientos, deudas, metas o el historial de PlanDuo en el payload. El historial conversacional no se guarda por defecto; un consentimiento independiente permite guardarlo en Supabase, privado por usuario y borrable desde la interfaz. Verificar las condiciones y cuotas vigentes de Google; no prometer gratuidad ilimitada. Nunca usar consentimiento como sustituto de medidas de seguridad o requisitos legales.
 
 ### Flujo de consulta
 1. Autenticar usuario y validar acceso a hogar activo.
 2. Obtener la clave personal cifrada solo en la Edge Function; nunca devolverla al cliente.
-3. Verificar consentimiento por versión y reservar cuota diaria/mensual por usuario bajo bloqueo transaccional.
+3. Verificar el consentimiento por versión y registrar el uso, sin bloquear consultas por una cuota interna diaria o mensual.
 4. Validar pregunta (texto, máximo de 1,200 caracteres) y enviar solo esa pregunta a Gemini, sin contexto financiero de la app.
 5. Usar timeout y límites de salida; no registrar preguntas, claves ni respuestas en logs. Guardar pregunta y respuesta en `ai_chat_messages` únicamente si el usuario habilitó el consentimiento separado de historial.
 6. Mostrar la respuesta textual y permitir lectura por voz sintetizada; cargar el historial de Supabase solo tras ese consentimiento y permitir borrarlo.
