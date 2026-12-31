@@ -6,13 +6,12 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from './auth-context'
 
 export function AuthPage() {
-  const { signIn, signInWithGoogle, signUp, resetPassword, configured } = useAuth()
+  const { signIn, signUp, resetPassword, configured } = useAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const nextPath = searchParams.get('next')
   const safeNextPath = nextPath && /^\/invite\/[a-f0-9]{64}$/.test(nextPath) ? nextPath : '/onboarding'
   const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>('signin')
-  const [googleBusy, setGoogleBusy] = useState(false)
   const [message, setMessage] = useState('')
   const schema = z.object({
     email: z.email('Ingresa un correo válido'),
@@ -44,19 +43,6 @@ export function AuthPage() {
           : 'Sesión iniciada.')
   }
 
-  async function continueWithGoogle() {
-    setMessage('')
-    setGoogleBusy(true)
-    try {
-      const result = await signInWithGoogle(`${window.location.origin}${safeNextPath}`)
-      if (result.error) setMessage(result.error.message)
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'No se pudo iniciar sesión con Google.')
-    } finally {
-      setGoogleBusy(false)
-    }
-  }
-
   return (
     <main className="grid min-h-screen place-items-center bg-sand-50 px-5 py-10">
       <section className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -80,27 +66,10 @@ export function AuthPage() {
               {errors.password && <span className="mt-1 block text-sm text-red-700">{errors.password.message}</span>}
             </label>
           )}
-          <button className="w-full rounded-xl bg-petrol-800 px-4 py-3 font-bold text-white disabled:opacity-60" disabled={isSubmitting || googleBusy || !configured}>
+          <button className="w-full rounded-xl bg-petrol-800 px-4 py-3 font-bold text-white disabled:opacity-60" disabled={isSubmitting || !configured}>
             {mode === 'reset' ? 'Enviar enlace' : mode === 'signup' ? 'Crear cuenta' : 'Entrar'}
           </button>
         </form>
-        {mode !== 'reset' && (
-          <>
-            <div className="my-5 flex items-center gap-3 text-sm text-slate-500">
-              <span className="h-px flex-1 bg-slate-200" />
-              <span>o continúa con</span>
-              <span className="h-px flex-1 bg-slate-200" />
-            </div>
-            <button
-              className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
-              type="button"
-              disabled={!configured || isSubmitting || googleBusy}
-              onClick={() => void continueWithGoogle()}
-            >
-              {googleBusy ? 'Conectando con Google…' : 'Continuar con Google'}
-            </button>
-          </>
-        )}
         {message && <p className="mt-4 rounded-xl bg-slate-100 p-3 text-sm" role="status">{message}</p>}
         <div className="mt-5 flex flex-wrap gap-3 text-sm font-semibold text-petrol-800">
           {mode !== 'signin' && <button type="button" onClick={() => setMode('signin')}>Iniciar sesión</button>}

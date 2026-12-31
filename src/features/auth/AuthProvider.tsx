@@ -30,14 +30,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { error } = await supabase.auth.signInWithPassword({ email, password })
       return { error }
     },
-    signInWithGoogle: async (redirectTo) => {
-      if (!supabase) return { error: new Error('Supabase no está configurado') }
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: { redirectTo },
-      })
-      return { error }
-    },
     signUp: async (email, password, redirectTo) => {
       if (!supabase) return { error: new Error('Supabase no está configurado') }
       const { error } = await supabase.auth.signUp({
