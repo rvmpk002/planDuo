@@ -30,8 +30,9 @@ Las recurrencias se expanden como proyecciones virtuales para calendario y cálc
 1. Crea un proyecto en Supabase.
 2. Obtén Project URL y la Publishable Key desde Connect/API. Para el entorno local, `npx supabase status` muestra la URL y la clave pública (no uses la Secret/Service Role Key en el navegador).
 3. Configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` en `.env.local`.
-4. En Authentication > URL Configuration agrega `http://localhost:5173/onboarding` y las URLs de producción permitidas.
-5. Aplica migraciones desde Supabase CLI:
+4. En Authentication > URL Configuration agrega `http://localhost:5173/onboarding`, `http://localhost:5173/**` para redirecciones de invitación y las URLs de producción permitidas.
+5. Para habilitar Google, activa el proveedor Google en Authentication > Providers y configura el OAuth Client ID y Client Secret creados en Google Cloud. Usa como URI de redirección de Google la URL de callback que muestra Supabase (normalmente `https://<project-ref>.supabase.co/auth/v1/callback`). Añade también los destinos de la aplicación a la lista de URLs permitidas en Authentication > URL Configuration.
+6. Aplica migraciones desde Supabase CLI:
 
 ```powers
 npx supabase login

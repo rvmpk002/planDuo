@@ -49,6 +49,7 @@ function renderAssistant() {
     loading: false,
     configured: true,
     signIn: vi.fn().mockResolvedValue({ error: null }),
+    signInWithGoogle: vi.fn().mockResolvedValue({ error: null }),
     signUp: vi.fn().mockResolvedValue({ error: null }),
     resetPassword: vi.fn().mockResolvedValue({ error: null }),
     signOut: vi.fn().mockResolvedValue(undefined),
